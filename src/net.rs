@@ -37,7 +37,7 @@ struct Slot {
     data: Option<Result<Arc<Data>, String>>,
     loading: bool,
     refresh_again: bool,
-    at: Instant,
+    last_access: Instant,
     checked_at: Instant,
 }
 
@@ -46,12 +46,22 @@ impl Slot {
         self.refresh_again |= self.loading;
         self.data.as_mut()?.as_mut().ok().map(Arc::make_mut)
     }
+
+    fn needs_refresh(&self, key: &str) -> bool {
+        let seconds_since_check = self.checked_at.elapsed().as_secs();
+        match self.data {
+            Some(Err(_)) => seconds_since_check >= 30,
+            _ => !key.starts_with("lyrics:") && seconds_since_check >= 300,
+        }
+    }
 }
 
 fn set_track_liked(tracks: &mut Vec<Track>, track: &Track, liked: bool) -> bool {
     match (liked, tracks.iter().position(|t| t.id == track.id)) {
         (true, None) => tracks.insert(0, track.clone()),
-        (false, Some(i)) => { tracks.remove(i); }
+        (false, Some(i)) => {
+            tracks.remove(i);
+        }
         _ => return false,
     }
     true
@@ -196,7 +206,11 @@ fn fetch(api: &Api, uid: &str, key: &str) -> Res<Data> {
             let tabs = v
                 .pointer("/blocks")
                 .and_then(|b| b.as_array())
-                .and_then(|a| a.iter().find_map(|b| b.pointer("/data/source/uri").and_then(|u| u.as_str()).filter(|u| u.ends_with("/tabs"))))
+                .and_then(|a| {
+                    a.iter().find_map(|b| {
+                        b.pointer("/data/source/uri").and_then(|u| u.as_str()).filter(|u| u.ends_with("/tabs"))
+                    })
+                })
                 .and_then(|u| api.get_raw(u).ok());
             Ok(Data::Skeleton(crate::landing::parse_skeleton(&v, tabs.as_ref())))
         }
@@ -215,29 +229,35 @@ impl Net {
 
     /// None — ещё грузится.
     pub fn get(&self, key: &str) -> Option<Result<Arc<Data>, String>> {
-        let mut st = self.store.lock().unwrap();
-        if let Some(s) = st.get_mut(key) {
-            s.at = Instant::now();
-            let failed = matches!(s.data, Some(Err(_)));
-            let expired = if failed { s.checked_at.elapsed().as_secs() >= 30 }
-                else { !key.starts_with("lyrics:") && s.checked_at.elapsed().as_secs() >= 300 };
-            if s.loading || !expired { return s.data.clone(); }
-            let cached = s.data.clone().filter(Result::is_ok);
-            s.loading = true;
-            s.data.clone_from(&cached);
-            drop(st);
+        let mut store = self.store.lock().unwrap();
+        if let Some(slot) = store.get_mut(key) {
+            slot.last_access = Instant::now();
+            if slot.loading || !slot.needs_refresh(key) {
+                return slot.data.clone();
+            }
+            let cached = slot.data.clone().filter(Result::is_ok);
+            slot.loading = true;
+            slot.data.clone_from(&cached);
+            drop(store);
             self.load(key);
             return cached;
         }
         let now = Instant::now();
-        st.insert(key.to_string(), Slot { data: None, loading: true, refresh_again: false, at: now, checked_at: now });
-        if st.len() > 80 {
-            let oldest = st.iter().filter(|(_, s)| !s.loading).min_by_key(|(_, s)| s.at).map(|(k, _)| k.clone());
-            if let Some(k) = oldest {
-                st.remove(&k);
+        store.insert(
+            key.to_string(),
+            Slot { data: None, loading: true, refresh_again: false, last_access: now, checked_at: now },
+        );
+        if store.len() > 80 {
+            let oldest = store
+                .iter()
+                .filter(|(_, slot)| !slot.loading)
+                .min_by_key(|(_, slot)| slot.last_access)
+                .map(|(key, _)| key.clone());
+            if let Some(key) = oldest {
+                store.remove(&key);
             }
         }
-        drop(st);
+        drop(store);
         self.load(key);
         None
     }
@@ -250,7 +270,10 @@ impl Net {
     pub fn refresh(&self, key: &str) {
         let mut st = self.store.lock().unwrap();
         match st.get_mut(key) {
-            Some(s) if s.loading => { s.refresh_again = true; return; }
+            Some(s) if s.loading => {
+                s.refresh_again = true;
+                return;
+            }
             Some(s) => s.loading = true,
             None => return,
         }
@@ -321,7 +344,8 @@ impl Net {
     }
 
     fn load(&self, key: &str) {
-        let (api, uid, store, notify, key) = (self.api.clone(), self.uid.clone(), self.store.clone(), self.notify.clone(), key.to_string());
+        let (api, uid, store, notify, key) =
+            (self.api.clone(), self.uid.clone(), self.store.clone(), self.notify.clone(), key.to_string());
         std::thread::spawn(move || loop {
             let res = fetch(&api, &uid, &key).map(Arc::new);
             if let Err(e) = &res {
@@ -329,8 +353,16 @@ impl Net {
             }
             let mut st = store.lock().unwrap();
             let now = Instant::now();
-            let slot = st.entry(key.clone()).or_insert(Slot { data: None, loading: true, refresh_again: false, at: now, checked_at: now });
-            if std::mem::take(&mut slot.refresh_again) { continue; }
+            let slot = st.entry(key.clone()).or_insert(Slot {
+                data: None,
+                loading: true,
+                refresh_again: false,
+                last_access: now,
+                checked_at: now,
+            });
+            if std::mem::take(&mut slot.refresh_again) {
+                continue;
+            }
             match (&slot.data, res) {
                 (Some(Ok(_)), Err(_)) => {}
                 (Some(Ok(previous)), Ok(fresh)) if previous == &fresh => {}
@@ -351,7 +383,8 @@ impl Net {
 
     /// «Слушать» у исполнителя: все его треки по кругу, начиная с `start`.
     pub fn play_artist(&self, player: &Player, id: &str, name: &str, start: Option<String>) {
-        let (api, player, id, name, me) = (self.api.clone(), player.clone(), id.to_string(), name.to_string(), self.clone());
+        let (api, player, id, name, me) =
+            (self.api.clone(), player.clone(), id.to_string(), name.to_string(), self.clone());
         std::thread::spawn(move || match api.artist_tracks(&id) {
             Ok(tracks) => {
                 let start = start.and_then(|s| tracks.iter().position(|t| t.id == s)).unwrap_or(0);
@@ -378,7 +411,6 @@ impl Net {
             Err(e) => me.say(format!("Не удалось добавить в плейлист: {e}")),
         });
     }
-
 }
 
 #[cfg(test)]
@@ -387,15 +419,30 @@ mod tests {
 
     #[test]
     fn saved_like_updates_open_and_cached_favorites() {
-        let track = |i: u32| crate::api::parse_track(&serde_json::json!({"id": i, "title": format!("Track {i}")})).unwrap();
+        let track =
+            |i: u32| crate::api::parse_track(&serde_json::json!({"id": i, "title": format!("Track {i}")})).unwrap();
         let tracks: Vec<_> = (1..=12).map(track).collect();
         let net = Net::new(Api::new(""), "test".into(), Arc::new(|| {}));
         let slot = |data| {
             let now = Instant::now();
-            Slot { data: Some(Ok(Arc::new(data))), loading: false, refresh_again: false, at: now, checked_at: now }
+            Slot {
+                data: Some(Ok(Arc::new(data))),
+                loading: false,
+                refresh_again: false,
+                last_access: now,
+                checked_at: now,
+            }
         };
         let collection = Collection { likes_count: 12, likes_preview: tracks[..8].to_vec(), ..Default::default() };
-        let list = ListData { kind: ListKind::Likes, title: String::new(), covers: vec![], tracks, playlist: None, album: None, artist: None };
+        let list = ListData {
+            kind: ListKind::Likes,
+            title: String::new(),
+            covers: vec![],
+            tracks,
+            playlist: None,
+            album: None,
+            artist: None,
+        };
         {
             let mut store = net.store.lock().unwrap();
             store.insert("collection".into(), slot(Data::Collection(collection)));

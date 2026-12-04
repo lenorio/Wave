@@ -142,7 +142,11 @@ impl WebCache {
             return None;
         }
         let bytes = resp.bytes().ok()?.to_vec();
-        let ok = if rel.ends_with(".woff") { bytes.starts_with(b"wOFF") } else { bytes.windows(4).take(512).any(|w| w == b"<svg") };
+        let ok = if rel.ends_with(".woff") {
+            bytes.starts_with(b"wOFF")
+        } else {
+            bytes.windows(4).take(512).any(|w| w == b"<svg")
+        };
         if !ok {
             log(format!("ассет {rel}: неожиданный ответ"));
             return None;
@@ -170,7 +174,8 @@ pub fn woff_to_sfnt(w: &[u8]) -> Option<Vec<u8>> {
     let mut tables = Vec::with_capacity(n);
     for i in 0..n {
         let e = 44 + i * 20;
-        let (tag, off, comp, orig, sum) = (be32(e)?, be32(e + 4)? as usize, be32(e + 8)? as usize, be32(e + 12)? as usize, be32(e + 16)?);
+        let (tag, off, comp, orig, sum) =
+            (be32(e)?, be32(e + 4)? as usize, be32(e + 8)? as usize, be32(e + 12)? as usize, be32(e + 16)?);
         let raw = w.get(off..off + comp)?;
         let data = if comp < orig { miniz_oxide::inflate::decompress_to_vec_zlib(raw).ok()? } else { raw.to_vec() };
         tables.push((tag, sum, data));
@@ -283,12 +288,10 @@ impl Sprite {
     }
 
     pub fn image(&self, id: &str, vars: &HashMap<&str, &str>) -> slint::Image {
-        self.svg(id, vars)
-            .and_then(|s| slint::Image::load_from_svg_data(s.as_bytes()).ok())
-            .unwrap_or_else(|| {
-                log(format!("иконка {id} не найдена"));
-                slint::Image::default()
-            })
+        self.svg(id, vars).and_then(|s| slint::Image::load_from_svg_data(s.as_bytes()).ok()).unwrap_or_else(|| {
+            log(format!("иконка {id} не найдена"));
+            slint::Image::default()
+        })
     }
 }
 
@@ -308,14 +311,15 @@ mod tests {
     }
 }
 
-
 /// Считывает шрифты из указанной пользователем локальной папки. При её отсутствии
 /// окно использует системную гарнитуру, поэтому шрифты не нужны для сборки.
 pub fn register_lite_fonts() -> bool {
     use slint::fontique_012::fontique;
     let Some(profile) = std::env::var_os("USERPROFILE") else { return false };
-    let folder = std::path::PathBuf::from(profile).join("Documents").join("Графика и 3D").join("font").join("YandexBrandbook");
-    let files = ["YSText-Medium.CG-K8pH5.ttf", "YSMusic-HeadlineBold.DvGSdNqS.ttf", "YSMusic-HeadlineBlack.BDzY2-AW.ttf"];
+    let folder =
+        std::path::PathBuf::from(profile).join("Documents").join("Графика и 3D").join("font").join("YandexBrandbook");
+    let files =
+        ["YSText-Medium.CG-K8pH5.ttf", "YSMusic-HeadlineBold.DvGSdNqS.ttf", "YSMusic-HeadlineBlack.BDzY2-AW.ttf"];
     let mut collection = slint::fontique_012::shared_collection();
     let mut found = false;
     for file in files {

@@ -38,11 +38,21 @@ fn color(c: Option<[u8; 3]>) -> Color {
 /// Карточные блоки, которые рисуются одной лентой.
 fn view_kind(kind: &str) -> &str {
     match kind {
-        "RECOMMENDED_PLAYLISTS" | "NEW_PLAYLISTS" | "EDITORIAL_COMPILATION" | "NON_MUSIC_EDITORIAL_COMPILATION" | "PERSONAL_PLAYLISTS"
-        | "EDITORIAL_ARTISTS" | "PERSONAL_ARTISTS" | "EDITORIAL_ALBUMS" | "NON_MUSIC_CATALOG" | "NON_MUSIC_CATEGORY" => "CARDS",
+        "RECOMMENDED_PLAYLISTS"
+        | "NEW_PLAYLISTS"
+        | "EDITORIAL_COMPILATION"
+        | "NON_MUSIC_EDITORIAL_COMPILATION"
+        | "PERSONAL_PLAYLISTS"
+        | "EDITORIAL_ARTISTS"
+        | "PERSONAL_ARTISTS"
+        | "EDITORIAL_ALBUMS"
+        | "NON_MUSIC_CATALOG"
+        | "NON_MUSIC_CATEGORY" => "CARDS",
         "PODCASTS_CHART_ALBUMS" => "CHART_ALBUMS",
         // Лендинги жанров и подборок: у оригинала те же ленты карточек (модуль 84266 в 5772-…js).
-        "META_TAG_PLAYLISTS" | "META_TAG_POPULAR_PLAYLISTS" | "META_TAG_NEW_ALBUMS" | "META_TAG_POPULAR_ARTISTS" => "CARDS",
+        "META_TAG_PLAYLISTS" | "META_TAG_POPULAR_PLAYLISTS" | "META_TAG_NEW_ALBUMS" | "META_TAG_POPULAR_ARTISTS" => {
+            "CARDS"
+        }
         "EDITORIAL_WAVES" | "META_TAG_WAVE" => "WAVES",
         k => k,
     }
@@ -67,7 +77,7 @@ fn afisha_size(px: u32) -> u32 {
     [100, 200, 400].into_iter().find(|&s| s >= px).unwrap_or(400)
 }
 
-impl Ctx {
+impl AppContext {
     fn landing_key(def: &BlockDef) -> Option<String> {
         def.uri.as_ref().map(|u| format!("lblock:{}|{}", def.kind, u))
     }
@@ -75,7 +85,7 @@ impl Ctx {
     /// Выбранная вкладка помнится по странице, у лендингов по скелету — по id скелета.
     fn landing_tab_key(&self, page: Page) -> String {
         match page {
-            Page::Landing => format!("landing:{}", self.st.borrow().landing_key.clone().unwrap_or_default()),
+            Page::Landing => format!("landing:{}", self.state.borrow().landing_key.clone().unwrap_or_default()),
             p => format!("{p:?}"),
         }
     }
@@ -94,12 +104,15 @@ impl Ctx {
             lines: 0,
         };
         if page == Page::Concerts {
-            return vec![def("CONCERTS_BIG", "Топ для вас", Some(FEED)), def("CONCERTS_GRID", "Концерты для вас", Some(FEED))];
+            return vec![
+                def("CONCERTS_BIG", "Топ для вас", Some(FEED)),
+                def("CONCERTS_GRID", "Концерты для вас", Some(FEED)),
+            ];
         }
         let Some(sk) = sk else { return Vec::new() };
         let key = self.landing_tab_key(page);
-        let st = self.st.borrow();
-        let shown = |d: &&BlockDef| !st.cfg.hidden_blocks.iter().any(|h| h.id == d.id);
+        let ui_state = self.state.borrow();
+        let shown = |d: &&BlockDef| !ui_state.cfg.hidden_blocks.iter().any(|h| h.id == d.id);
         let mut out: Vec<BlockDef> = sk.head.iter().filter(shown).cloned().collect();
         if !sk.tabs.is_empty() {
             let sel = LS.with(|l| l.borrow().tab.get(&key).copied()).unwrap_or(sk.selected).min(sk.tabs.len() - 1);
@@ -118,12 +131,15 @@ impl Ctx {
         let app = ui.global::<App>();
         let Some(row) = app.get_landing_blocks().row_data(b).filter(|r| r.can_hide) else { return };
         {
-            let mut st = self.st.borrow_mut();
-            if !st.cfg.hidden_blocks.iter().any(|h| h.id == def.id) {
-                st.cfg.hidden_blocks.push(crate::config::HiddenBlock { id: def.id.clone(), title: row.title.to_string() });
+            let mut ui_state = self.state.borrow_mut();
+            if !ui_state.cfg.hidden_blocks.iter().any(|h| h.id == def.id) {
+                ui_state
+                    .cfg
+                    .hidden_blocks
+                    .push(crate::config::HiddenBlock { id: def.id.clone(), title: row.title.to_string() });
             }
-            st.cfg.save();
-            app.set_hidden_blocks(hidden_titles(&st.cfg).into());
+            ui_state.cfg.save();
+            app.set_hidden_blocks(hidden_titles(&ui_state.cfg).into());
         }
         app.set_landing_hover(-1);
         self.refresh_landing();
@@ -134,8 +150,8 @@ impl Ctx {
         let ui = self.ui();
         let app = ui.global::<App>();
         let page = app.get_page();
-        let Some(net) = self.st.borrow().net.clone() else { return };
-        let landing_key = self.st.borrow().landing_key.clone().unwrap_or_default();
+        let Some(net) = self.state.borrow().net.clone() else { return };
+        let landing_key = self.state.borrow().landing_key.clone().unwrap_or_default();
         let (title, skel) = match page {
             Page::Trends => ("Для вас и Тренды", Some("main")),
             Page::Nonmusic => ("Книги и подкасты", Some("non_music")),
@@ -200,8 +216,19 @@ impl Ctx {
         if !same {
             if let Some(sk) = sk.filter(|sk| sk.tabs.len() > 1) {
                 let key = self.landing_tab_key(page);
-                let sel = LS.with(|l| l.borrow().tab.get(&key).copied()).unwrap_or(sk.selected).min(sk.tabs.len().saturating_sub(1));
-                let tabs: Vec<LTab> = sk.tabs.iter().map(|t| LTab { title: crate::i18n::tr(&t.title).into(), subtitle: t.subtitle.clone().into(), ..Default::default() }).collect();
+                let sel = LS
+                    .with(|l| l.borrow().tab.get(&key).copied())
+                    .unwrap_or(sk.selected)
+                    .min(sk.tabs.len().saturating_sub(1));
+                let tabs: Vec<LTab> = sk
+                    .tabs
+                    .iter()
+                    .map(|t| LTab {
+                        title: crate::i18n::tr(&t.title).into(),
+                        subtitle: t.subtitle.clone().into(),
+                        ..Default::default()
+                    })
+                    .collect();
                 let tabs_model = Rc::new(VecModel::from(tabs));
                 for (i, t) in sk.tabs.iter().enumerate() {
                     self.load_cover(&tabs_model, i, t.covers.first().map(|s| s.as_str()), 36.0, |r, img| r.cover = img);
@@ -225,7 +252,10 @@ impl Ctx {
                         ..Default::default()
                     },
                     "TABS" => LBlock { kind: "TABS".into(), ..Default::default() },
-                    _ => LBlock { kind: if d.uri.is_some() { "LOADING".into() } else { SharedString::new() }, ..Default::default() },
+                    _ => LBlock {
+                        kind: if d.uri.is_some() { "LOADING".into() } else { SharedString::new() },
+                        ..Default::default()
+                    },
                 })
                 .collect();
             let model = Rc::new(VecModel::from(rows));
@@ -257,7 +287,9 @@ impl Ctx {
                 None => pending += 1,
                 Some(Err(_)) => self.landing_set(i, def, None),
                 Some(Ok(data)) => {
-                    let same = LS.with(|l| l.borrow().shown.get(i).and_then(|s| s.clone()).is_some_and(|s| Arc::ptr_eq(&s, &data)));
+                    let same = LS.with(|l| {
+                        l.borrow().shown.get(i).and_then(|s| s.clone()).is_some_and(|s| Arc::ptr_eq(&s, &data))
+                    });
                     if !same {
                         LS.with(|l| l.borrow_mut().shown[i] = Some(data.clone()));
                         if let Data::Block(b) = &*data {
@@ -330,7 +362,11 @@ impl Ctx {
                 m.url = crate::api::pic(u, afisha_size(m.px));
             }
             let cover2 = second.and_then(|i| self.cover(uri(i), css2, |r: &mut LCard, img| r.cover2 = img));
-            let cover3 = if def.kind == "LIKES_AND_HISTORY" { self.cover(uri(2), css2, |r: &mut LCard, img| r.cover3 = img) } else { None };
+            let cover3 = if def.kind == "LIKES_AND_HISTORY" {
+                self.cover(uri(2), css2, |r: &mut LCard, img| r.cover3 = img)
+            } else {
+                None
+            };
             [main, cover2, cover3].into_iter().flatten().collect()
         };
         let rows = cards
@@ -361,7 +397,9 @@ impl Ctx {
             .collect();
         let cards_model = CoverModel::new(&self.images, rows);
 
-        let tabs_model = Rc::new(VecModel::from(tabs.iter().map(|t| LTab { title: t.0.clone().into(), ..Default::default() }).collect::<Vec<_>>()));
+        let tabs_model = Rc::new(VecModel::from(
+            tabs.iter().map(|t| LTab { title: t.0.clone().into(), ..Default::default() }).collect::<Vec<_>>(),
+        ));
         for (k, t) in tabs.iter().enumerate() {
             self.load_cover(&tabs_model, k, t.1.as_deref(), 32.0, |r, img| r.cover = img);
         }
@@ -372,7 +410,11 @@ impl Ctx {
                 tracks
                     .iter()
                     .zip(b.chart.iter())
-                    .map(|(t, (pos, trend))| ChartRow { item: self.track_item(t), pos: pos.to_string().into(), trend: *trend })
+                    .map(|(t, (pos, trend))| ChartRow {
+                        item: self.track_item(t),
+                        pos: pos.to_string().into(),
+                        trend: *trend,
+                    })
                     .collect::<Vec<_>>(),
             ));
             for (k, t) in tracks.iter().enumerate() {
@@ -404,7 +446,10 @@ impl Ctx {
         // На странице «Концерты» два блока и есть вся страница, их не прячем. Скрывать можно
         // блоки главной и «Книг и подкастов», не лендингов, открытых по ссылке.
         let page = self.ui().global::<App>().get_page();
-        let can_hide = !def.id.is_empty() && !title.is_empty() && !matches!(def.kind.as_str(), "CONCERTS_BIG" | "CONCERTS_GRID") && page != Page::Landing;
+        let can_hide = !def.id.is_empty()
+            && !title.is_empty()
+            && !matches!(def.kind.as_str(), "CONCERTS_BIG" | "CONCERTS_GRID")
+            && page != Page::Landing;
         let row = LBlock {
             kind: kind.into(),
             title: crate::i18n::tr(&title).into(),
@@ -420,7 +465,11 @@ impl Ctx {
             button: banner.button.clone().into(),
             button_bg: color(banner.button_bg.or(Some([255, 255, 0]))),
             button_fg: color(banner.button_fg.or(Some([0, 0, 0]))),
-            ink: if self.st.borrow().dark { Color::from_rgb_u8(255, 255, 255) } else { color(banner.text.or(Some([0, 0, 0]))) },
+            ink: if self.state.borrow().dark {
+                Color::from_rgb_u8(255, 255, 255)
+            } else {
+                color(banner.text.or(Some([0, 0, 0])))
+            },
             ad: banner.ad,
             ..Default::default()
         };
@@ -495,7 +544,13 @@ impl Ctx {
             "likes" => self.navigate(Page::List, Some("likes".into()), true),
             "history" => self.navigate(Page::History, None, true),
             "station" => {
-                let src = if arg == crate::api::WAVE { Source::Wave } else { Source::Seed { station: arg.to_string(), header: "Моя волна".into(), title: title.to_string() } };
+                let src = if arg == crate::api::WAVE {
+                    Source::Wave
+                } else {
+                    Source::Seed {
+                        station: arg.to_string(), header: "Моя волна".into(), title: title.to_string()
+                    }
+                };
                 self.player.send(Cmd::Wave(src));
                 self.start();
             }
@@ -507,7 +562,7 @@ impl Ctx {
             "concert" => sys::open_url(&format!("https://music.yandex.ru/concert/{arg}")),
             "album" | "playlist" if play => self.play_target(target, title),
             "artist" if play => {
-                let Some(net) = self.st.borrow().net.clone() else { return };
+                let Some(net) = self.state.borrow().net.clone() else { return };
                 net.play_artist(&self.player, arg, title, None);
                 self.start();
             }
@@ -518,21 +573,23 @@ impl Ctx {
     /// «Слушать» на карточке: альбом или плейлист целиком с первого трека.
     pub(super) fn play_target(self: &Rc<Self>, target: &str, title: &str) {
         let (net, request) = {
-            let mut st = self.st.borrow_mut();
-            let Some(net) = st.net.clone() else { return };
-            st.play_target_request = st.play_target_request.wrapping_add(1);
-            (net, st.play_target_request)
+            let mut ui_state = self.state.borrow_mut();
+            let Some(net) = ui_state.net.clone() else { return };
+            ui_state.play_target_request = ui_state.play_target_request.wrapping_add(1);
+            (net, ui_state.play_target_request)
         };
         let (target, title) = (target.to_string(), title.to_string());
         std::thread::spawn(move || {
             let res = match target.split(':').collect::<Vec<_>>().as_slice() {
                 ["album", id] => net.api.album(id).map(|(_, t)| (t, ListKind::Album, id.to_string())),
-                ["playlist", uid, kind] => net.api.playlist(uid, kind).map(|(_, t)| (t, ListKind::Playlist, format!("{uid}:{kind}"))),
+                ["playlist", uid, kind] => {
+                    net.api.playlist(uid, kind).map(|(_, t)| (t, ListKind::Playlist, format!("{uid}:{kind}")))
+                }
                 _ => return,
             };
             let _ = slint::invoke_from_event_loop(move || {
-                with_ctx(|c| {
-                    if c.st.borrow().play_target_request != request {
+                with_context(|c| {
+                    if c.state.borrow().play_target_request != request {
                         return;
                     }
                     match res {
@@ -547,7 +604,8 @@ impl Ctx {
     fn landing_open(self: &Rc<Self>, b: usize, i: usize, play: bool) {
         let kind = LS.with(|l| l.borrow().defs.get(b).map(|d| d.kind.clone())).unwrap_or_default();
         // Треки в колонках: клик — играть с этого трека.
-        if matches!(kind.as_str(), "SMART_OPEN_PLAYLIST" | "OPEN_PLAYLIST" | "NON_MUSIC_OPEN_PLAYLIST" | "CHART_TRACKS") {
+        if matches!(kind.as_str(), "SMART_OPEN_PLAYLIST" | "OPEN_PLAYLIST" | "NON_MUSIC_OPEN_PLAYLIST" | "CHART_TRACKS")
+        {
             let tracks = LS.with(|l| l.borrow().tracks.get(b).cloned()).unwrap_or_default();
             let title = LS.with(|l| l.borrow().defs.get(b).map(|d| d.title.clone())).unwrap_or_default();
             let id = LS.with(|l| {
@@ -579,7 +637,8 @@ impl Ctx {
             return;
         }
         let Some(c) = self.landing_card(b, i) else { return };
-        let play = play || matches!(kind.as_str(), "SETS_BY_WAVES" | "WAVES" | "EDITORIAL_WAVES" | "META_TAG_WAVE" | "NEUROMUSIC");
+        let play = play
+            || matches!(kind.as_str(), "SETS_BY_WAVES" | "WAVES" | "EDITORIAL_WAVES" | "META_TAG_WAVE" | "NEUROMUSIC");
         self.open_landing_target(&c.target, &c.title, play);
     }
 
@@ -598,24 +657,38 @@ impl Ctx {
             return self.open_target(t, &def.title);
         }
         // «Смотреть всё» с лендинга жанров ведёт на лендинг жанра или подборку (`viewAllAction.weblink`).
-        if let Some(t) = def.more_target.as_deref().filter(|t| ["landing:", "tag:", "nm-category:"].iter().any(|p| t.starts_with(p))) {
+        if let Some(t) =
+            def.more_target.as_deref().filter(|t| ["landing:", "tag:", "nm-category:"].iter().any(|p| t.starts_with(p)))
+        {
             return self.open_target(t, &def.title);
         }
         // Новые релизы — как у оригинала: «Смотреть всё» берёт их из `entities` блока (до 100, с обложками
         // альбомов). В самом блоке их всего восемь, и на обложке там фото исполнителя.
         if matches!(def.kind.as_str(), "NEW_RELEASES" | "EDITORIAL_NEW_RELEASES") {
             let key = format!("entities:{}", def.id);
-            self.st.borrow_mut().grid_titles.insert(key.clone(), def.title.clone());
+            self.state.borrow_mut().grid_titles.insert(key.clone(), def.title.clone());
             return self.navigate(Page::Grid, Some(key), true);
         }
         // «Смотреть всё»: карточки блока сеткой.
-        let cards: Vec<Card> = LS.with(|l| l.borrow().cards.get(b).cloned()).unwrap_or_default()
+        let cards: Vec<Card> = LS
+            .with(|l| l.borrow().cards.get(b).cloned())
+            .unwrap_or_default()
             .into_iter()
-            .map(|c| Card { title: c.title, subtitle: c.subtitle, year: c.sub2, likes: c.likes, covers: c.covers, round: c.round, explicit: c.explicit, target: c.target, kind: c.kind })
+            .map(|c| Card {
+                title: c.title,
+                subtitle: c.subtitle,
+                year: c.sub2,
+                likes: c.likes,
+                covers: c.covers,
+                round: c.round,
+                explicit: c.explicit,
+                target: c.target,
+                kind: c.kind,
+            })
             .collect();
         let key = format!("landing-{}", def.id);
-        self.st.borrow_mut().cards.insert(key.clone(), cards);
-        self.st.borrow_mut().grid_titles.insert(key.clone(), def.title.clone());
+        self.state.borrow_mut().cards.insert(key.clone(), cards);
+        self.state.borrow_mut().grid_titles.insert(key.clone(), def.title.clone());
         self.navigate(Page::Grid, Some(key), true);
     }
 
@@ -637,7 +710,7 @@ impl Ctx {
     pub(super) fn refresh_chart(self: &Rc<Self>) {
         let ui = self.ui();
         let app = ui.global::<App>();
-        let Some(net) = self.st.borrow().net.clone() else { return };
+        let Some(net) = self.state.borrow().net.clone() else { return };
         match net.get("lblock:CHART_TRACKS|/landing3/chart") {
             None => app.set_chart_loading(true),
             Some(Err(e)) => {
@@ -654,7 +727,11 @@ impl Ctx {
                     b.tracks
                         .iter()
                         .zip(b.chart.iter())
-                        .map(|(t, (pos, trend))| ChartRow { item: self.track_item(t), pos: pos.to_string().into(), trend: *trend })
+                        .map(|(t, (pos, trend))| ChartRow {
+                            item: self.track_item(t),
+                            pos: pos.to_string().into(),
+                            trend: *trend,
+                        })
                         .collect::<Vec<_>>(),
                 ));
                 for (k, t) in b.tracks.iter().enumerate() {
@@ -721,22 +798,22 @@ pub(super) fn load_concert_assets(app: &App) {
 }
 
 pub(super) fn register(app: &App) {
-    app.on_landing_select_tab(|k| with_ctx(|c| c.landing_select_tab(k.max(0) as usize)));
-    app.on_landing_subtab(|b, k| with_ctx(|c| c.landing_subtab(b.max(0) as usize, k.max(0) as usize)));
-    app.on_landing_open(|b, i| with_ctx(|c| c.landing_open(b.max(0) as usize, i.max(0) as usize, false)));
-    app.on_landing_play(|b, i| with_ctx(|c| c.landing_open(b.max(0) as usize, i.max(0) as usize, true)));
-    app.on_landing_like(|b, i| with_ctx(|c| c.landing_like(b.max(0) as usize, i.max(0) as usize)));
-    app.on_landing_header(|b| with_ctx(|c| c.landing_header(b.max(0) as usize)));
-    app.on_landing_more(|b| with_ctx(|c| c.landing_header(b.max(0) as usize)));
-    app.on_landing_hide(|b| with_ctx(|c| c.landing_hide(b.max(0) as usize)));
+    app.on_landing_select_tab(|k| with_context(|c| c.landing_select_tab(k.max(0) as usize)));
+    app.on_landing_subtab(|b, k| with_context(|c| c.landing_subtab(b.max(0) as usize, k.max(0) as usize)));
+    app.on_landing_open(|b, i| with_context(|c| c.landing_open(b.max(0) as usize, i.max(0) as usize, false)));
+    app.on_landing_play(|b, i| with_context(|c| c.landing_open(b.max(0) as usize, i.max(0) as usize, true)));
+    app.on_landing_like(|b, i| with_context(|c| c.landing_like(b.max(0) as usize, i.max(0) as usize)));
+    app.on_landing_header(|b| with_context(|c| c.landing_header(b.max(0) as usize)));
+    app.on_landing_more(|b| with_context(|c| c.landing_header(b.max(0) as usize)));
+    app.on_landing_hide(|b| with_context(|c| c.landing_hide(b.max(0) as usize)));
     app.on_chart_play(|i| {
-        with_ctx(|c| {
+        with_context(|c| {
             let tracks = LS.with(|l| l.borrow().chart_tracks.clone());
             c.play_tracks(tracks, i.max(0) as usize, ListKind::Playlist, "414787002:1076", "Чарт");
         })
     });
     app.on_chart_like(|i| {
-        with_ctx(|c| {
+        with_context(|c| {
             let Some(t) = LS.with(|l| l.borrow().chart_tracks.get(i.max(0) as usize).cloned()) else { return };
             c.like(t);
         })

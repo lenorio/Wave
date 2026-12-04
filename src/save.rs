@@ -8,10 +8,8 @@ use std::time::Duration;
 /// Имя файла или папки, которое Windows точно примет: без запрещённых и управляющих
 /// символов, без точки и пробела в конце, не зарезервированное (CON, NUL, COM1…), не длиннее `max`.
 pub fn file_name_max(s: &str, max: usize) -> String {
-    let mut out: String = s
-        .chars()
-        .map(|c| if "\\/:*?\"<>|".contains(c) || (c as u32) < 0x20 { '_' } else { c })
-        .collect();
+    let mut out: String =
+        s.chars().map(|c| if "\\/:*?\"<>|".contains(c) || (c as u32) < 0x20 { '_' } else { c }).collect();
     if out.chars().count() > max {
         out = out.chars().take(max).collect();
     }
@@ -21,7 +19,9 @@ pub fn file_name_max(s: &str, max: usize) -> String {
     }
     let stem = out.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
     let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.as_bytes()[3].is_ascii_digit());
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.as_bytes()[3].is_ascii_digit());
     if reserved {
         format!("_{out}")
     } else {
@@ -102,12 +102,24 @@ fn format_lrc(lines: &[crate::api::SyncLine]) -> String {
 /// Скачать трек: сначала в `.part`, теги — в mp3 и FLAC, и только после этого переименовать в
 /// готовое имя. Обрыв оставит лишь `.part`, который следующая попытка перезапишет.
 /// Скачать трек в `dir`. Поднятый `stop` прерывает загрузку, недокачанный файл удаляется.
-pub fn save_track(api: &Api, dir: &std::path::Path, t: &Track, flac: bool, stop: &AtomicBool) -> Result<std::path::PathBuf, String> {
+pub fn save_track(
+    api: &Api,
+    dir: &std::path::Path,
+    t: &Track,
+    flac: bool,
+    stop: &AtomicBool,
+) -> Result<std::path::PathBuf, String> {
     let format = if flac { AudioFormat::PreferFlac } else { AudioFormat::Mp3 };
     save_track_as(api, dir, t, format, stop)
 }
 
-pub fn save_track_as(api: &Api, dir: &std::path::Path, t: &Track, format: AudioFormat, stop: &AtomicBool) -> Result<std::path::PathBuf, String> {
+pub fn save_track_as(
+    api: &Api,
+    dir: &std::path::Path,
+    t: &Track,
+    format: AudioFormat,
+    stop: &AtomicBool,
+) -> Result<std::path::PathBuf, String> {
     let flac = format != AudioFormat::Mp3;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let stem = track_file_stem(t);
@@ -163,12 +175,21 @@ pub fn save_track_as(api: &Api, dir: &std::path::Path, t: &Track, format: AudioF
         if format == AudioFormat::Flac && ext != "flac" && !remux {
             return Err("Сервис вернул аудио без FLAC".into());
         }
-        if format == AudioFormat::Mp3 && (ext != "mp3" || !(head.starts_with(b"ID3") || head[0] == 0xff && head[1] & 0xe0 == 0xe0)) {
+        if format == AudioFormat::Mp3
+            && (ext != "mp3" || !(head.starts_with(b"ID3") || head[0] == 0xff && head[1] & 0xe0 == 0xe0))
+        {
             return Err("Сервис вернул аудио без MP3".into());
         }
         let title = if t.version.is_empty() { t.title.clone() } else { format!("{} ({})", t.title, t.version) };
         let cover = if ext == "mp3" || remux { t.cover_url(400).and_then(|u| api.fetch_bytes(&u).ok()) } else { None };
-        let tags = crate::tags::Tags { title: &title, artist: &t.artists, album: &t.album_title, year: t.year, track: t.position, cover: cover.as_deref() };
+        let tags = crate::tags::Tags {
+            title: &title,
+            artist: &t.artists,
+            album: &t.album_title,
+            year: t.year,
+            track: t.position,
+            cover: cover.as_deref(),
+        };
         if remux {
             let path = dir.join(format!("{stem}.flac"));
             let tmp = dir.join(format!("{stem}.flac.part"));
@@ -214,7 +235,6 @@ pub fn save_track_as(api: &Api, dir: &std::path::Path, t: &Track, format: AudioF
         let _ = std::fs::remove_file(&part);
     })
 }
-
 
 #[cfg(test)]
 mod tests {

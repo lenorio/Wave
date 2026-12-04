@@ -167,7 +167,8 @@ pub fn install(r: &Release) -> Result<PathBuf, String> {
         return Err("контрольная сумма не совпала".into());
     }
     let new = exe.with_extension("new.exe");
-    std::fs::write(&new, &bytes).map_err(|e| format!("нет доступа к папке {}: {e}", exe.parent().unwrap_or(&exe).display()))?;
+    std::fs::write(&new, &bytes)
+        .map_err(|e| format!("нет доступа к папке {}: {e}", exe.parent().unwrap_or(&exe).display()))?;
     let old = old_path(&exe);
     let _ = std::fs::remove_file(&old);
     if let Err(e) = std::fs::rename(&exe, &old) {
@@ -230,9 +231,15 @@ mod tests {
             h
         };
         assert_eq!(retry_at(&headers(&[("retry-after", "120")]), 1000), Some(1120));
-        assert_eq!(retry_at(&headers(&[("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", "4600")]), 1000), Some(4600));
+        assert_eq!(
+            retry_at(&headers(&[("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", "4600")]), 1000),
+            Some(4600)
+        );
         // Сброс по часам GitHub уже прошёл — всё равно ждём минуту.
-        assert_eq!(retry_at(&headers(&[("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", "900")]), 1000), Some(1060));
+        assert_eq!(
+            retry_at(&headers(&[("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", "900")]), 1000),
+            Some(1060)
+        );
         // 403 не из-за лимита.
         assert_eq!(retry_at(&headers(&[("x-ratelimit-remaining", "41"), ("x-ratelimit-reset", "4600")]), 1000), None);
         assert_eq!(retry_at(&headers(&[]), 1000), None);

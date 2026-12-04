@@ -159,53 +159,60 @@ impl Config {
 
     pub fn load() -> Self {
         let path = dir().join("config.json");
-        let mut c = match std::fs::read_to_string(&path) {
-            Ok(s) => Self::parse(&s).unwrap_or_else(|| {
+        let mut config = match std::fs::read_to_string(&path) {
+            Ok(contents) => Self::parse(&contents).unwrap_or_else(|| {
                 // Испорченный файл не затираем молча: копия остаётся рядом.
                 let _ = std::fs::copy(&path, dir().join("config.json.bad"));
-                let (c, bad) = Self::parse_by_field(&s);
-                log(format!("config.json не читается целиком, сброшены: {}; копия в config.json.bad", bad.join(", ")));
-                c
+                let (recovered, invalid_fields) = Self::parse_by_field(&contents);
+                log(format!(
+                    "config.json не читается целиком, сброшены: {}; копия в config.json.bad",
+                    invalid_fields.join(", ")
+                ));
+                recovered
             }),
             Err(_) => Config::default(),
         };
-        c.token = c.token_sealed.as_deref().and_then(crate::secret::open);
-        c.refresh_token = c.refresh_sealed.as_deref().and_then(crate::secret::open);
-        if c.token.is_none() && c.token_sealed.is_some() {
+        config.token = config.token_sealed.as_deref().and_then(crate::secret::open);
+        config.refresh_token = config.refresh_sealed.as_deref().and_then(crate::secret::open);
+        if config.token.is_none() && config.token_sealed.is_some() {
             log("сохранённый токен не прочитался (другая учётная запись, связка ключей заперта или в ней нет записи?) — нужно войти заново");
         }
-        if let Some(plain) = c.token_plain.clone().filter(|t| !t.trim().is_empty()) {
-            if c.token.is_none() {
-                c.token = Some(plain.trim().to_string());
+        if let Some(plain) = config.token_plain.clone().filter(|token| !token.trim().is_empty()) {
+            if config.token.is_none() {
+                config.token = Some(plain.trim().to_string());
             }
             // Открытый токен с диска убираем сразу.
-            c.save();
+            config.save();
         }
-        c
+        config
     }
 
-    fn parse(s: &str) -> Option<Self> {
-        serde_json::from_str(s).ok()
+    fn parse(contents: &str) -> Option<Self> {
+        serde_json::from_str(contents).ok()
     }
 
     /// Настройки по одной: одно нечитаемое значение (например, `null` вместо числа после NaN)
     /// сбрасывает только себя, а не весь файл вместе со входом. Второе — имена сброшенных.
-    fn parse_by_field(s: &str) -> (Self, Vec<String>) {
-        let Ok(serde_json::Value::Object(file)) = serde_json::from_str(s) else { return (Config::default(), vec!["всё".into()]) };
-        let Ok(mut merged) = serde_json::to_value(Config::default()) else { return (Config::default(), vec!["всё".into()]) };
-        let mut c = Config::default();
-        let mut bad = Vec::new();
+    fn parse_by_field(contents: &str) -> (Self, Vec<String>) {
+        let Ok(serde_json::Value::Object(file)) = serde_json::from_str(contents) else {
+            return (Config::default(), vec!["всё".into()]);
+        };
+        let Ok(mut merged) = serde_json::to_value(Config::default()) else {
+            return (Config::default(), vec!["всё".into()]);
+        };
+        let mut recovered = Config::default();
+        let mut invalid_fields = Vec::new();
         for (key, value) in file {
-            let mut probe = merged.clone();
-            probe[key.as_str()] = value;
-            if let Ok(parsed) = serde_json::from_value::<Config>(probe.clone()) {
-                merged = probe;
-                c = parsed;
+            let mut candidate = merged.clone();
+            candidate[key.as_str()] = value;
+            if let Ok(parsed) = serde_json::from_value::<Config>(candidate.clone()) {
+                merged = candidate;
+                recovered = parsed;
             } else {
-                bad.push(key);
+                invalid_fields.push(key);
             }
         }
-        (c, bad)
+        (recovered, invalid_fields)
     }
 
     pub fn save(&self) {
@@ -290,21 +297,14 @@ pub fn log(msg: impl AsRef<str>) {
         let _ = std::fs::remove_file(&path);
     }
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let t = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let _ = writeln!(f, "[{t}] {msg}");
     }
 }
 
 pub fn now_secs() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
-
 
 #[cfg(test)]
 #[test]

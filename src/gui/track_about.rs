@@ -18,9 +18,9 @@ fn shimmer() -> InfoLine {
     InfoLine { shimmer: true, ..Default::default() }
 }
 
-impl Ctx {
+impl AppContext {
     pub(super) fn open_track_about(self: &Rc<Self>, t: Track) {
-        let net = self.st.borrow().net.clone();
+        let net = self.state.borrow().net.clone();
         let Some(net) = net else {
             self.toast("Сначала необходимо авторизоваться");
             return;
@@ -52,11 +52,12 @@ impl Ctx {
                 let description = t.is_episode().then(|| s.spawn(|| api.track_supplement(&t.id)));
                 let credits = api.track_credits(&t.id);
                 let info = info.and_then(|h| h.join().ok());
-                let description = description.and_then(|h| h.join().ok()).and_then(Result::ok).filter(|d| !d.is_empty());
+                let description =
+                    description.and_then(|h| h.join().ok()).and_then(Result::ok).filter(|d| !d.is_empty());
                 (credits, info, description)
             });
             let _ = slint::invoke_from_event_loop(move || {
-                with_ctx(|c| c.show_track_about(gen, &t, credits, info, description));
+                with_context(|c| c.show_track_about(gen, &t, credits, info, description));
             });
         });
     }
@@ -127,5 +128,5 @@ impl Ctx {
 
 pub(super) fn register(app: &App) {
     // Ссылка в окне одна (альбом), поэтому номер строки не нужен.
-    app.on_track_about_link(|_| with_ctx(|c| c.track_about_link()));
+    app.on_track_about_link(|_| with_context(|c| c.track_about_link()));
 }

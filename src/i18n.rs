@@ -89,7 +89,11 @@ fn detect(d: &HashMap<String, String>) -> &'static str {
     if all.chars().any(|c| "қңүұәөғһі".contains(c)) {
         "kk"
     } else if sample.chars().any(|c| c.is_ascii_alphabetic()) {
-        if all.contains('ʻ') || all.contains('‘') { "uz" } else { "en" }
+        if all.contains('ʻ') || all.contains('‘') {
+            "uz"
+        } else {
+            "en"
+        }
     } else {
         "ru"
     }

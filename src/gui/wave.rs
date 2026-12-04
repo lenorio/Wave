@@ -8,7 +8,7 @@ use crate::api::{self, WheelItem, WAVE};
 use crate::config::log;
 use crate::player::{Cmd, Source};
 
-use super::{with_ctx, App, Ctx, WaveOption, WaveSettingGroup, WheelEntry};
+use super::{with_context, App, AppContext, WaveOption, WaveSettingGroup, WheelEntry};
 
 const RECOMMENDATION_TTL: Duration = Duration::from_secs(300);
 const MAX_CACHED_WHEELS: usize = 12;
@@ -23,12 +23,12 @@ pub(super) fn is_activity(seed: &str) -> bool {
     seed.starts_with("activity:")
 }
 
-impl Ctx {
+impl AppContext {
     /// Панель настроек «Моей волны»: варианты приходят с сервера, выбранные — из последней волны
     /// в любом клиенте.
     pub(super) fn open_wave_settings(self: &Rc<Self>) {
         let (net, request_id, saved_seeds) = {
-            let mut state = self.st.borrow_mut();
+            let mut state = self.state.borrow_mut();
             let Some(net) = state.net.clone() else {
                 return;
             };
@@ -40,25 +40,15 @@ impl Ctx {
         app.set_wave_settings_open(true);
         app.set_lite_wave_loading(true);
         app.set_lite_wave_error(false);
-        let activity = self
-            .player
-            .state()
-            .source
-            .station()
-            .filter(|seed| is_activity(seed))
-            .map(str::to_owned);
+        let activity = self.player.state().source.station().filter(|seed| is_activity(seed)).map(str::to_owned);
         thread::spawn(move || {
             let groups = net.api.wave_setting_groups();
-            let mut selected_seeds = if saved_seeds.is_empty() {
-                net.api.wave_settings()
-            } else {
-                saved_seeds
-            };
+            let mut selected_seeds = if saved_seeds.is_empty() { net.api.wave_settings() } else { saved_seeds };
             selected_seeds.extend(activity);
 
             let _ = slint::invoke_from_event_loop(move || {
-                with_ctx(|cx| {
-                    if cx.st.borrow().wave_settings_request != request_id {
+                with_context(|cx| {
+                    if cx.state.borrow().wave_settings_request != request_id {
                         return;
                     }
                     let ui = cx.ui();
@@ -78,7 +68,7 @@ impl Ctx {
 
     pub(super) fn reset_wave_tuning(self: &Rc<Self>) {
         {
-            let mut state = self.st.borrow_mut();
+            let mut state = self.state.borrow_mut();
             state.trailer = None;
             state.tune_seeds.clear();
             for tuning in &mut state.wave_tune {
@@ -90,11 +80,7 @@ impl Ctx {
         self.start();
     }
 
-    fn set_wave_settings(
-        self: &Rc<Self>,
-        groups: Vec<api::WaveSettingGroup>,
-        selected_seeds: &[String],
-    ) {
+    fn set_wave_settings(self: &Rc<Self>, groups: Vec<api::WaveSettingGroup>, selected_seeds: &[String]) {
         let mut tuning_groups = Vec::new();
         let mut image_urls = Vec::new();
         for group in groups.into_iter().filter(|group| !group.options.is_empty()) {
@@ -112,23 +98,17 @@ impl Ctx {
                 }
             }
             let images = vec![Image::default(); options.len()];
-            tuning_groups.push(TuningGroup {
-                group,
-                selected,
-                images,
-            });
+            tuning_groups.push(TuningGroup { group, selected, images });
         }
 
-        self.st.borrow_mut().wave_tune = tuning_groups;
+        self.state.borrow_mut().wave_tune = tuning_groups;
         self.show_wave_settings();
         for (group_index, option_index, url) in image_urls {
             self.images.get(&url, 48, move |image| {
-                with_ctx(|cx| {
-                    let mut state = cx.st.borrow_mut();
-                    if let Some(slot) = state
-                        .wave_tune
-                        .get_mut(group_index)
-                        .and_then(|group| group.images.get_mut(option_index))
+                with_context(|cx| {
+                    let mut state = cx.state.borrow_mut();
+                    if let Some(slot) =
+                        state.wave_tune.get_mut(group_index).and_then(|group| group.images.get_mut(option_index))
                     {
                         *slot = image.clone();
                     }
@@ -142,7 +122,7 @@ impl Ctx {
     fn show_wave_settings(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let groups: Vec<WaveSettingGroup> = self
-            .st
+            .state
             .borrow()
             .wave_tune
             .iter()
@@ -165,12 +145,11 @@ impl Ctx {
                 }
             })
             .collect();
-        ui.global::<App>()
-            .set_wave_settings(ModelRc::new(VecModel::from(groups)));
+        ui.global::<App>().set_wave_settings(ModelRc::new(VecModel::from(groups)));
     }
 
     pub(super) fn set_wheel(self: &Rc<Self>, items: Vec<WheelItem>) {
-        if self.st.borrow().wheel == items {
+        if self.state.borrow().wheel == items {
             return;
         }
         let model = Rc::new(VecModel::from(
@@ -185,21 +164,17 @@ impl Ctx {
                 })
                 .collect::<Vec<_>>(),
         ));
-        self.ui()
-            .global::<App>()
-            .set_wheel(ModelRc::from(model.clone()));
+        self.ui().global::<App>().set_wheel(ModelRc::from(model.clone()));
         for (index, item) in items.iter().enumerate() {
-            self.load_cover(&model, index, item.cover.as_deref(), 80.0, |row, image| {
-                row.cover = image
-            });
+            self.load_cover(&model, index, item.cover.as_deref(), 80.0, |row, image| row.cover = image);
         }
-        self.st.borrow_mut().wheel = items;
+        self.state.borrow_mut().wheel = items;
     }
 
     pub(super) fn load_vibes(self: &Rc<Self>) {
         let source = self.player.state().source;
         let (net, request_id, seeds, cached) = {
-            let mut state = self.st.borrow_mut();
+            let mut state = self.state.borrow_mut();
             let Some(net) = state.net.clone() else {
                 return;
             };
@@ -227,8 +202,8 @@ impl Ctx {
         thread::spawn(move || {
             let recommendations = net.api.wheel(&seeds);
             let _ = slint::invoke_from_event_loop(move || {
-                with_ctx(|cx| {
-                    if cx.st.borrow().vibes_request != request_id {
+                with_context(|cx| {
+                    if cx.state.borrow().vibes_request != request_id {
                         return;
                     }
                     let ui = cx.ui();
@@ -236,13 +211,11 @@ impl Ctx {
                     app.set_lite_vibes_loading(false);
                     match recommendations {
                         Ok(items) => {
-                            let mut state = cx.st.borrow_mut();
+                            let mut state = cx.state.borrow_mut();
                             if state.vibes_cache.len() >= MAX_CACHED_WHEELS {
                                 state.vibes_cache.clear();
                             }
-                            state
-                                .vibes_cache
-                                .insert(seeds, (Instant::now(), items.clone()));
+                            state.vibes_cache.insert(seeds, (Instant::now(), items.clone()));
                             drop(state);
                             cx.set_wheel(items);
                         }
@@ -257,7 +230,7 @@ impl Ctx {
     }
 
     pub(super) fn play_wheel(self: &Rc<Self>, index: usize) {
-        let Some(recommendation) = self.st.borrow().wheel.get(index).cloned() else {
+        let Some(recommendation) = self.state.borrow().wheel.get(index).cloned() else {
             return;
         };
         let name = recommendation.name.to_lowercase();
@@ -266,71 +239,48 @@ impl Ctx {
             return;
         }
         if name.contains("встряхнуть") {
-            let mut state = self.st.borrow_mut();
+            let mut state = self.state.borrow_mut();
             let previous = self.player.state().source;
-            let previous = if previous.station().is_some() {
-                previous
-            } else {
-                Source::Wave
-            };
+            let previous = if previous.station().is_some() { previous } else { Source::Wave };
             let settings = state.tune_seeds.clone();
             state.wave_before_shake.get_or_insert((previous, settings));
             self.ui().global::<App>().set_lite_shaken_wave(true);
         } else {
-            self.st.borrow_mut().wave_before_shake = None;
+            self.state.borrow_mut().wave_before_shake = None;
             self.ui().global::<App>().set_lite_shaken_wave(false);
         }
         let extra_seeds: Vec<_> = recommendation.seeds.iter().skip(1).cloned().collect();
         let station = recommendation.station().unwrap_or_else(|| WAVE.to_owned());
-        self.st.borrow_mut().tune_seeds = extra_seeds.clone();
+        self.state.borrow_mut().tune_seeds = extra_seeds.clone();
         let source = if station == WAVE && extra_seeds.is_empty() {
             Source::Wave
         } else {
-            Source::Seed {
-                station,
-                header: "Моя волна".into(),
-                title: recommendation.name,
-            }
+            Source::Seed { station, header: "Моя волна".into(), title: recommendation.name }
         };
-        self.player.send(Cmd::Vibe {
-            source,
-            extra_seeds,
-        });
+        self.player.send(Cmd::Vibe { source, extra_seeds });
         self.start();
     }
 
     pub(super) fn restore_familiar_wave(self: &Rc<Self>) {
-        let (source, extra_seeds) = self
-            .st
-            .borrow_mut()
-            .wave_before_shake
-            .take()
-            .unwrap_or_default();
+        let (source, extra_seeds) = self.state.borrow_mut().wave_before_shake.take().unwrap_or_default();
         let ui = self.ui();
         let app = ui.global::<App>();
         app.set_lite_shaken_wave(false);
 
-        let cache_key: Vec<_> = source
-            .station()
-            .into_iter()
-            .map(str::to_owned)
-            .chain(extra_seeds.iter().cloned())
-            .collect();
+        let cache_key: Vec<_> =
+            source.station().into_iter().map(str::to_owned).chain(extra_seeds.iter().cloned()).collect();
         {
-            let mut state = self.st.borrow_mut();
+            let mut state = self.state.borrow_mut();
             state.vibes_cache.remove(&cache_key);
             state.tune_seeds = extra_seeds.clone();
         }
-        self.player.send(Cmd::Vibe {
-            source,
-            extra_seeds,
-        });
+        self.player.send(Cmd::Vibe { source, extra_seeds });
         self.start();
     }
 
     pub(super) fn tune_wave(self: &Rc<Self>, group: i32, option: i32) {
         let (seeds, activity) = {
-            let mut state = self.st.borrow_mut();
+            let mut state = self.state.borrow_mut();
             let Some(tuning) = state.wave_tune.get_mut(group.max(0) as usize) else {
                 return;
             };
@@ -344,12 +294,7 @@ impl Ctx {
             } else {
                 tuning.selected = Some(index);
                 for tuning in &mut state.wave_tune {
-                    if tuning
-                        .group
-                        .options
-                        .iter()
-                        .any(|option| is_activity(&option.seed))
-                    {
+                    if tuning.group.options.iter().any(|option| is_activity(&option.seed)) {
                         tuning.selected = None;
                     }
                 }
@@ -367,7 +312,7 @@ impl Ctx {
         };
 
         self.show_wave_settings();
-        self.st.borrow_mut().trailer = None;
+        self.state.borrow_mut().trailer = None;
         match activity {
             Some(activity) => self.player.send(Cmd::Wave(Source::Seed {
                 station: activity.seed,
@@ -375,7 +320,7 @@ impl Ctx {
                 title: activity.name,
             })),
             None => {
-                self.st.borrow_mut().tune_seeds = seeds.clone();
+                self.state.borrow_mut().tune_seeds = seeds.clone();
                 self.player.send(Cmd::TuneWave(seeds));
             }
         }

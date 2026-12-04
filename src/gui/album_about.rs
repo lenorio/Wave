@@ -107,12 +107,14 @@ pub(super) fn set_episode_dates(l: &ListData, view: &[usize], items: &mut [Track
     }
 }
 
-impl Ctx {
+impl AppContext {
     /// Вкладки и «О …» немузыкального альбома. У музыки вкладок нет, страница прежняя.
     pub(super) fn show_album_about(&self, l: &ListData) {
         let ui = self.ui();
         let app = ui.global::<App>();
-        let strings = |v: Vec<String>| ModelRc::from(Rc::new(VecModel::from(v.into_iter().map(SharedString::from).collect::<Vec<_>>())));
+        let strings = |v: Vec<String>| {
+            ModelRc::from(Rc::new(VecModel::from(v.into_iter().map(SharedString::from).collect::<Vec<_>>())))
+        };
         let about = l.album.as_ref().and_then(|a| Some((a, a.about.as_deref()?)));
         app.set_list_podcast(about.is_some_and(|(a, _)| a.kind == "podcast"));
         let Some((a, about)) = about else {

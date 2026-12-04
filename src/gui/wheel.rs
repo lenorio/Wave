@@ -160,7 +160,13 @@ struct Curve {
 
 impl Curve {
     fn new(delta: [f64; 2]) -> Curve {
-        Curve { initial: [0.0; 2], target: delta, timing: Bezier::ease_in_out(None), total: segment(delta), last_retarget: 0.0 }
+        Curve {
+            initial: [0.0; 2],
+            target: delta,
+            timing: Bezier::ease_in_out(None),
+            total: segment(delta),
+            last_retarget: 0.0,
+        }
     }
 
     fn duration(&self) -> f64 {
@@ -181,7 +187,10 @@ impl Curve {
             return self.initial;
         }
         let p = self.timing.value(t / duration);
-        [self.initial[0] + (self.target[0] - self.initial[0]) * p, self.initial[1] + (self.target[1] - self.initial[1]) * p]
+        [
+            self.initial[0] + (self.target[0] - self.initial[0]) * p,
+            self.initial[1] + (self.target[1] - self.initial[1]) * p,
+        ]
     }
 
     /// Пиксели в секунду по большей оси.
@@ -261,7 +270,7 @@ pub(super) fn notch(lx: f32, ly: f32) -> bool {
         return false;
     }
     let mut animate = false;
-    with_ctx(|c| {
+    with_context(|c| {
         animate = !c.lite.get();
         if animate {
             c.ui().global::<App>().set_wheel_notch(line_px(false));
@@ -276,10 +285,14 @@ pub(super) fn notch(lx: f32, ly: f32) -> bool {
 /// Шаг анимации уходит в окно. Пока он идёт, `App.wheel-smooth` поднят: обработчикам,
 /// которым нужен целый щелчок (громкость), он говорит, что это доля щелчка.
 fn dispatch(at: slint::LogicalPosition, dx: f32, dy: f32) {
-    with_ctx(|c| {
+    with_context(|c| {
         let ui = c.ui();
         ui.global::<App>().set_wheel_smooth(true);
-        ui.window().dispatch_event(slint::platform::WindowEvent::PointerScrolled { position: at, delta_x: dx, delta_y: dy });
+        ui.window().dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+            position: at,
+            delta_x: dx,
+            delta_y: dy,
+        });
         ui.global::<App>().set_wheel_smooth(false);
     });
 }
@@ -314,7 +327,7 @@ fn scroll(at: slint::LogicalPosition, dx: f32, dy: f32) {
 /// BeginFrame. Чаще не нужно: каждый шаг — новая отрисовка окна, а глаз её не увидит.
 fn frame() -> Duration {
     let mut hz = 60.0;
-    with_ctx(|c| {
+    with_context(|c| {
         let rate = c.ui().window().with_winit_window(|w| w.current_monitor().and_then(|m| m.refresh_rate_millihertz()));
         if let Some(mhz) = rate.flatten() {
             hz = mhz as f64 / 1000.0;

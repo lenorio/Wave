@@ -3,15 +3,17 @@
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
+use windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND;
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
-use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentProcess, GetCurrentThreadId, SetProcessWorkingSetSize};
-use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
-use windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND;
 use windows_sys::Win32::System::Registry::{
     RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
 };
+use windows_sys::Win32::System::Threading::{
+    AttachThreadInput, GetCurrentProcess, GetCurrentThreadId, SetProcessWorkingSetSize,
+};
+use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -21,7 +23,10 @@ fn h(x: isize) -> HWND {
 
 /// HWND окна Slint; 0, пока winit его не создал.
 fn handle(w: &slint::Window) -> isize {
-    use slint::winit_030::{winit::raw_window_handle::{HasWindowHandle, RawWindowHandle}, WinitWindowAccessor};
+    use slint::winit_030::{
+        winit::raw_window_handle::{HasWindowHandle, RawWindowHandle},
+        WinitWindowAccessor,
+    };
     w.with_winit_window(|w| match w.window_handle().map(|h| h.as_raw()) {
         Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(),
         _ => 0,
@@ -47,7 +52,6 @@ pub fn prepare(w: &slint::Window) {
     let _ = std::fs::write(crate::config::dir().join("hwnd"), hwnd.to_string());
     set_icon(hwnd);
 }
-
 
 pub fn raise(w: &slint::Window) {
     let hwnd = handle(w);
@@ -76,13 +80,20 @@ pub fn is_maximized(w: &slint::Window) -> bool {
 /// Мини-плееру не нужны Snap, разворачивание и системные края изменения размера.
 /// Меняем и флаги winit, и уже созданное окно, чтобы следующая смена свойств их не вернула.
 pub fn set_mini_mode(w: &slint::Window, mini: bool) {
-    use slint::winit_030::{winit::{platform::windows::WindowExtWindows, window::WindowButtons}, WinitWindowAccessor};
+    use slint::winit_030::{
+        winit::{platform::windows::WindowExtWindows, window::WindowButtons},
+        WinitWindowAccessor,
+    };
     w.with_winit_window(|ww| {
         if mini {
             ww.set_maximized(false);
         }
         ww.set_resizable(!mini);
-        ww.set_enabled_buttons(if mini { WindowButtons::CLOSE | WindowButtons::MINIMIZE } else { WindowButtons::all() });
+        ww.set_enabled_buttons(if mini {
+            WindowButtons::CLOSE | WindowButtons::MINIMIZE
+        } else {
+            WindowButtons::all()
+        });
         ww.set_skip_taskbar(mini);
     });
     let hwnd = handle(w);
@@ -95,7 +106,15 @@ pub fn set_mini_mode(w: &slint::Window, mini: bool) {
         let wanted = if mini { style & !snap } else { style | snap };
         if wanted != style {
             SetWindowLongPtrW(h(hwnd), GWL_STYLE, wanted as isize);
-            SetWindowPos(h(hwnd), null_mut(), 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            SetWindowPos(
+                h(hwnd),
+                null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
         }
     }
 }
@@ -261,7 +280,9 @@ fn round_corners(hwnd: isize) {
 
 /// Системный диалог выбора картинки (JPEG, PNG). `None` — пользователь отказался.
 pub fn pick_image(owner: &slint::Window, title: &str) -> Option<String> {
-    use windows_sys::Win32::UI::Controls::Dialogs::{GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_PATHMUSTEXIST, OPENFILENAMEW};
+    use windows_sys::Win32::UI::Controls::Dialogs::{
+        GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+    };
     let filter: Vec<u16> = "Изображения (*.jpg, *.png)\0*.jpg;*.jpeg;*.png\0\0".encode_utf16().collect();
     let title = wide(title);
     let mut buf = vec![0u16; 1024];
@@ -286,7 +307,8 @@ pub fn pick_image(owner: &slint::Window, title: &str) -> Option<String> {
 pub fn pick_folder(owner: &slint::Window, title: &str, start: &str) -> Option<String> {
     use windows_sys::Win32::System::Com::CoTaskMemFree;
     use windows_sys::Win32::UI::Shell::{
-        SHBrowseForFolderW, SHGetPathFromIDListW, BFFM_INITIALIZED, BFFM_SETSELECTIONW, BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW,
+        SHBrowseForFolderW, SHGetPathFromIDListW, BFFM_INITIALIZED, BFFM_SETSELECTIONW, BIF_NEWDIALOGSTYLE,
+        BIF_RETURNONLYFSDIRS, BROWSEINFOW,
     };
     unsafe extern "system" fn on_init(hwnd: HWND, msg: u32, _: isize, data: isize) -> i32 {
         if msg == BFFM_INITIALIZED {
@@ -320,7 +342,9 @@ pub fn pick_folder(owner: &slint::Window, title: &str, start: &str) -> Option<St
 
 /// Рабочая область монитора с окном (без панели задач), в физических пикселях: лево, верх, право, низ.
 pub fn work_area(w: &slint::Window) -> (i32, i32, i32, i32) {
-    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
     unsafe {
         let mut mi: MONITORINFO = std::mem::zeroed();
         mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
@@ -389,7 +413,15 @@ fn light_theme(name: &str) -> bool {
     let mut value: u32 = 1;
     let mut size = 4u32;
     unsafe {
-        RegGetValueW(HKEY_CURRENT_USER, path.as_ptr(), name.as_ptr(), RRF_RT_REG_DWORD, null_mut(), &mut value as *mut u32 as *mut c_void, &mut size);
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            path.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_DWORD,
+            null_mut(),
+            &mut value as *mut u32 as *mut c_void,
+            &mut size,
+        );
     }
     value != 0
 }
@@ -405,7 +437,10 @@ fn autostart_command() -> Option<String> {
 /// Записан ли автозапуск вместе с Windows.
 pub fn autostart_enabled() -> bool {
     let (key, name) = (wide(RUN_KEY), wide(RUN_NAME));
-    unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_SZ, null_mut(), null_mut(), null_mut()) == 0 }
+    unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_SZ, null_mut(), null_mut(), null_mut())
+            == 0
+    }
 }
 
 /// Включить или выключить автозапуск (HKCU\…\Run, права администратора не нужны).
@@ -418,7 +453,14 @@ pub fn set_autostart(on: bool) -> bool {
         }
         let Some(cmd) = autostart_command() else { return false };
         let data = wide(&cmd);
-        RegSetKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), REG_SZ, data.as_ptr().cast(), (data.len() * 2) as u32) == 0
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            name.as_ptr(),
+            REG_SZ,
+            data.as_ptr().cast(),
+            (data.len() * 2) as u32,
+        ) == 0
     }
 }
 
@@ -454,7 +496,10 @@ pub fn wake_existing() {
     if crate::tray::wake_existing() {
         return;
     }
-    let hwnd: isize = std::fs::read_to_string(crate::config::dir().join("hwnd")).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+    let hwnd: isize = std::fs::read_to_string(crate::config::dir().join("hwnd"))
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0);
     if hwnd != 0 && is_window(hwnd) {
         show(hwnd);
         force_foreground(hwnd);
@@ -517,7 +562,6 @@ pub fn copy_text(text: &str) {
     }
 }
 
-
 /// Текст буфера при явной команде пользователя. Содержимое буфера не меняется.
 pub fn clipboard_text() -> Option<String> {
     use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
@@ -542,8 +586,7 @@ pub fn clipboard_text() -> Option<String> {
             let ptr = GlobalLock(handle).cast::<u16>();
             if !ptr.is_null() {
                 let data = std::slice::from_raw_parts(ptr, units);
-                text = data.iter().position(|&unit| unit == 0)
-                    .and_then(|end| String::from_utf16(&data[..end]).ok());
+                text = data.iter().position(|&unit| unit == 0).and_then(|end| String::from_utf16(&data[..end]).ok());
                 GlobalUnlock(handle);
             }
         }

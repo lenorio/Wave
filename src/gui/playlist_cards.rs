@@ -23,7 +23,11 @@ pub(super) fn card_target(target: &str, kind: &str) -> SharedString {
         return target.into();
     }
     let album = format!("{target}:{kind}");
-    if album_parts(&album).is_some() { album.into() } else { SharedString::new() }
+    if album_parts(&album).is_some() {
+        album.into()
+    } else {
+        SharedString::new()
+    }
 }
 
 /// «Нравится» в меню. У подкаста и книги вместо лайка подписка, как ContextMenu подписки
@@ -41,7 +45,7 @@ pub(super) fn like_label(album_kind: Option<&str>, liked: bool) -> &'static str 
     }
 }
 
-impl Ctx {
+impl AppContext {
     pub(super) fn update_playlist_cards(&self) {
         let ui = self.ui();
         let app = ui.global::<App>();
@@ -49,21 +53,22 @@ impl Ctx {
     }
 
     fn playlist_card_state(&self, target: &str) -> PlaylistCardState {
-        let st = self.st.borrow();
+        let ui_state = self.state.borrow();
         // Трейлера у подкаста и книги нет: в меню альбома оригинала он только у музыки
         // (модуль 95756), на карточке — при `trailer.available`, а у них он false.
         if let Some((id, _)) = album_parts(target) {
             return PlaylistCardState {
-                pinned: st.pins.iter().any(|p| p.target.strip_prefix("album:") == Some(id)),
-                liked: st.liked_albums.contains(id),
-                can_like: !st.uid.is_empty(),
+                pinned: ui_state.pins.iter().any(|p| p.target.strip_prefix("album:") == Some(id)),
+                liked: ui_state.liked_albums.contains(id),
+                can_like: !ui_state.uid.is_empty(),
                 trailer: false,
             };
         }
         PlaylistCardState {
-            pinned: st.pins.iter().any(|p| p.target == target),
-            liked: st.liked_playlists.contains(target),
-            can_like: !st.uid.is_empty() && playlist_parts(target).is_some_and(|(owner, _)| owner != st.uid),
+            pinned: ui_state.pins.iter().any(|p| p.target == target),
+            liked: ui_state.liked_playlists.contains(target),
+            can_like: !ui_state.uid.is_empty()
+                && playlist_parts(target).is_some_and(|(owner, _)| owner != ui_state.uid),
             trailer: true,
         }
     }
@@ -76,7 +81,14 @@ impl Ctx {
                 PlaylistCardAction::Pin => self.toggle_pin(album),
                 PlaylistCardAction::Like => {
                     if self.playlist_card_state(target).can_like {
-                        let cover = self.st.borrow().cards.values().flatten().find(|c| c.target == album).and_then(|c| c.covers.first().cloned());
+                        let cover = self
+                            .state
+                            .borrow()
+                            .cards
+                            .values()
+                            .flatten()
+                            .find(|c| c.target == album)
+                            .and_then(|c| c.covers.first().cloned());
                         let cover = cover.or_else(|| landing_ui::card_cover(&album));
                         self.toggle_album_like(id, kind, title, cover.as_deref());
                     }
@@ -124,7 +136,7 @@ impl Ctx {
         if state.trailer {
             entries.push(self.menu_entry("playlist-card-trailer", "Трейлер", icons.get_m_trailer(), false));
         }
-        self.st.borrow_mut().playlist_card_menu = Some((target.to_string(), title.to_string()));
+        self.state.borrow_mut().playlist_card_menu = Some((target.to_string(), title.to_string()));
         self.show_menu(entries, x, y, true);
     }
 
@@ -135,7 +147,7 @@ impl Ctx {
             "trailer" => PlaylistCardAction::Trailer,
             _ => return,
         };
-        let selected = self.st.borrow_mut().playlist_card_menu.take();
+        let selected = self.state.borrow_mut().playlist_card_menu.take();
         if let Some((target, title)) = selected {
             self.playlist_card_action(action, &target, &title, 0.0, 0.0);
         }
@@ -143,11 +155,11 @@ impl Ctx {
 
     fn set_playlist_liked(&self, target: &str, liked: bool) {
         {
-            let mut st = self.st.borrow_mut();
+            let mut ui_state = self.state.borrow_mut();
             if liked {
-                st.liked_playlists.insert(target.to_string());
+                ui_state.liked_playlists.insert(target.to_string());
             } else {
-                st.liked_playlists.remove(target);
+                ui_state.liked_playlists.remove(target);
             }
         }
         let ui = self.ui();
@@ -163,47 +175,57 @@ impl Ctx {
         let id = format!("{owner}:{kind}");
         let request = Arc::new(());
         let (net, was_liked) = {
-            let mut st = self.st.borrow_mut();
-            let Some(net) = st.net.clone() else { return };
-            if st.pending_playlist_likes.contains_key(target) {
+            let mut ui_state = self.state.borrow_mut();
+            let Some(net) = ui_state.net.clone() else { return };
+            if ui_state.pending_playlist_likes.contains_key(target) {
                 return;
             }
-            st.pending_playlist_likes.insert(target.to_string(), request.clone());
-            (net, st.liked_playlists.contains(target))
+            ui_state.pending_playlist_likes.insert(target.to_string(), request.clone());
+            (net, ui_state.liked_playlists.contains(target))
         };
         self.set_playlist_liked(target, !was_liked);
         let (target, title) = (target.to_string(), title.to_string());
         std::thread::spawn(move || {
             let result = net.api.like_entity(&net.uid, "playlists", &id, was_liked);
-            let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
-                {
-                    let mut st = c.st.borrow_mut();
-                    if !st.pending_playlist_likes.get(&target).is_some_and(|pending| Arc::ptr_eq(pending, &request)) {
-                        return;
+            let _ = slint::invoke_from_event_loop(move || {
+                with_context(|c| {
+                    {
+                        let mut ui_state = c.state.borrow_mut();
+                        if !ui_state
+                            .pending_playlist_likes
+                            .get(&target)
+                            .is_some_and(|pending| Arc::ptr_eq(pending, &request))
+                        {
+                            return;
+                        }
+                        ui_state.pending_playlist_likes.remove(&target);
                     }
-                    st.pending_playlist_likes.remove(&target);
-                }
-                match result {
-                    Ok(()) => {
-                        net.refresh("collection");
-                        c.toast(if was_liked { format!("«{title}» удалён из коллекции") } else { format!("«{title}» в коллекции") });
+                    match result {
+                        Ok(()) => {
+                            net.refresh("collection");
+                            c.toast(if was_liked {
+                                format!("«{title}» удалён из коллекции")
+                            } else {
+                                format!("«{title}» в коллекции")
+                            });
+                        }
+                        Err(e) => {
+                            c.set_playlist_liked(&target, was_liked);
+                            c.toast(format!("Не удалось сохранить: {e}"));
+                        }
                     }
-                    Err(e) => {
-                        c.set_playlist_liked(&target, was_liked);
-                        c.toast(format!("Не удалось сохранить: {e}"));
-                    }
-                }
-            }));
+                })
+            });
         });
     }
 
     fn set_album_liked(&self, id: &str, liked: bool) {
         {
-            let mut st = self.st.borrow_mut();
+            let mut ui_state = self.state.borrow_mut();
             if liked {
-                st.liked_albums.insert(id.to_string());
+                ui_state.liked_albums.insert(id.to_string());
             } else {
-                st.liked_albums.remove(id);
+                ui_state.liked_albums.remove(id);
             }
         }
         let ui = self.ui();
@@ -218,8 +240,8 @@ impl Ctx {
     /// (`notifications-info.*-collection`, модуль 96295), ошибка —
     /// `error-messages.error-during-action` (модуль 92966).
     pub(super) fn toggle_album_like(self: &Rc<Self>, id: &str, kind: &str, title: &str, cover: Option<&str>) {
-        let Some(net) = self.st.borrow().net.clone() else { return };
-        let liked = !self.st.borrow().liked_albums.contains(id);
+        let Some(net) = self.state.borrow().net.clone() else { return };
+        let liked = !self.state.borrow().liked_albums.contains(id);
         self.set_album_liked(id, liked);
         let (id, kind, title, cover) = (id.to_string(), kind.to_string(), title.to_string(), cover.map(String::from));
         std::thread::spawn(move || {
@@ -227,16 +249,22 @@ impl Ctx {
             if saved.is_ok() {
                 net.refresh("collection");
             }
-            let _ = slint::invoke_from_event_loop(move || with_ctx(|c| match saved {
-                Ok(()) if is_nonmusic(&kind) => c.subscribe_toast(&kind, &title, &id, cover.as_deref(), liked),
-                Ok(()) => c.toast(if liked { format!("«{title}» в коллекции") } else { format!("«{title}» удалён из коллекции") }),
-                Err(e) => {
-                    log(format!("лайк альбома {id}: {e}"));
-                    // Не сохранилось — лайк остаётся прежним.
-                    c.set_album_liked(&id, !liked);
-                    c.toast("При выполнении действия произошла ошибка");
-                }
-            }));
+            let _ = slint::invoke_from_event_loop(move || {
+                with_context(|c| match saved {
+                    Ok(()) if is_nonmusic(&kind) => c.subscribe_toast(&kind, &title, &id, cover.as_deref(), liked),
+                    Ok(()) => c.toast(if liked {
+                        format!("«{title}» в коллекции")
+                    } else {
+                        format!("«{title}» удалён из коллекции")
+                    }),
+                    Err(e) => {
+                        log(format!("лайк альбома {id}: {e}"));
+                        // Не сохранилось — лайк остаётся прежним.
+                        c.set_album_liked(&id, !liked);
+                        c.toast("При выполнении действия произошла ошибка");
+                    }
+                })
+            });
         });
     }
 }
@@ -246,7 +274,7 @@ pub(super) fn register(app: &App) {
         CTX.with(|ctx| ctx.borrow().as_ref().map(|c| c.playlist_card_state(&target)).unwrap_or_default())
     });
     app.on_playlist_card_action(|action, target, title, x, y| {
-        with_ctx(|c| c.playlist_card_action(action, &target, &title, x, y));
+        with_context(|c| c.playlist_card_action(action, &target, &title, x, y));
     });
 }
 

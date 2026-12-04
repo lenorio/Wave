@@ -36,7 +36,10 @@ enum Action {
 
 impl Action {
     fn repeatable(self) -> bool {
-        matches!(self, Action::VolumeUp | Action::VolumeDown | Action::Next | Action::Prev | Action::Forward | Action::Backward)
+        matches!(
+            self,
+            Action::VolumeUp | Action::VolumeDown | Action::Next | Action::Prev | Action::Forward | Action::Backward
+        )
     }
 }
 
@@ -182,7 +185,9 @@ fn bindings_to_config(b: &Bindings) -> BTreeMap<String, Vec<String>> {
     LISTED
         .iter()
         .zip(b)
-        .map(|(l, keys)| (l.1.to_string(), keys.iter().map(|k| k.and_then(key_name).unwrap_or("").to_string()).collect()))
+        .map(|(l, keys)| {
+            (l.1.to_string(), keys.iter().map(|k| k.and_then(key_name).unwrap_or("").to_string()).collect())
+        })
         .collect()
 }
 
@@ -218,14 +223,14 @@ pub(super) fn init(app: &App, saved: &BTreeMap<String, Vec<String>>) {
     show(app);
     app.on_shortcuts_reset(|| {
         BINDINGS.set(default_bindings());
-        with_ctx(|c| {
+        with_context(|c| {
             let ui = c.ui();
             let app = ui.global::<App>();
             app.set_shortcut_row(-1);
             show(&app);
-            let mut st = c.st.borrow_mut();
-            st.cfg.hotkeys.clear();
-            st.cfg.save();
+            let mut ui_state = c.state.borrow_mut();
+            ui_state.cfg.hotkeys.clear();
+            ui_state.cfg.save();
         });
     });
 }
@@ -251,7 +256,7 @@ pub(super) fn show(app: &App) {
 /// это Esc, который отменяет ожидание.
 fn capture(code: KeyCode) -> bool {
     let mut taken = false;
-    with_ctx(|c| {
+    with_context(|c| {
         let ui = c.ui();
         let app = ui.global::<App>();
         let row = app.get_shortcut_row();
@@ -273,9 +278,9 @@ fn capture(code: KeyCode) -> bool {
         });
         app.set_shortcut_row(-1);
         show(&app);
-        let mut st = c.st.borrow_mut();
-        st.cfg.hotkeys = saved;
-        st.cfg.save();
+        let mut ui_state = c.state.borrow_mut();
+        ui_state.cfg.hotkeys = saved;
+        ui_state.cfg.save();
     });
     taken
 }
@@ -295,7 +300,11 @@ fn volume_down(v: f32) -> f32 {
 /// Новое место после перемотки на `step` секунд (`slideForward` / `slideBackward`).
 fn slide(pos: f32, duration: f32, step: f32) -> f32 {
     if step > 0.0 {
-        if duration - step > pos { pos + step } else { duration }
+        if duration - step > pos {
+            pos + step
+        } else {
+            duration
+        }
     } else if pos > -step {
         pos + step
     } else {
@@ -336,7 +345,7 @@ pub(super) fn cursor() -> slint::LogicalPosition {
 pub(super) fn on_mouse_down() {
     let at = CURSOR.get();
     Timer::single_shot(Duration::ZERO, move || {
-        with_ctx(|c| {
+        with_context(|c| {
             let ui = c.ui();
             let app = ui.global::<App>();
             if !app.get_text_focused() {
@@ -367,7 +376,7 @@ pub(super) fn on_key(code: KeyCode, pressed: bool, repeat: bool) -> bool {
         return true;
     }
     let mut done = capture(code);
-    with_ctx(|c| {
+    with_context(|c| {
         if done || c.ui().global::<App>().get_text_focused() {
             return;
         }
@@ -386,7 +395,7 @@ pub(super) fn on_key(code: KeyCode, pressed: bool, repeat: bool) -> bool {
     done
 }
 
-impl Ctx {
+impl AppContext {
     /// Выполнить действие клавиши. `false` — сейчас нечего делать (нет трека и т. п.), и
     /// клавиша уходит интерфейсу.
     fn hotkey(self: &Rc<Self>, a: Action) -> bool {
@@ -397,7 +406,12 @@ impl Ctx {
             return false;
         }
         let s = self.player.state();
-        if s.track.is_none() && !matches!(a, Action::TogglePlay | Action::ToggleMute | Action::VolumeUp | Action::VolumeDown | Action::Close) {
+        if s.track.is_none()
+            && !matches!(
+                a,
+                Action::TogglePlay | Action::ToggleMute | Action::VolumeUp | Action::VolumeDown | Action::Close
+            )
+        {
             return false;
         }
         match a {
@@ -523,10 +537,28 @@ mod tests {
     #[test]
     fn only_some_keys_repeat() {
         let none = ModifiersState::empty();
-        for code in [KeyCode::KeyN, KeyCode::KeyP, KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::KeyJ, KeyCode::ArrowRight, KeyCode::KeyL] {
+        for code in [
+            KeyCode::KeyN,
+            KeyCode::KeyP,
+            KeyCode::ArrowUp,
+            KeyCode::ArrowDown,
+            KeyCode::ArrowLeft,
+            KeyCode::KeyJ,
+            KeyCode::ArrowRight,
+            KeyCode::KeyL,
+        ] {
             assert!(action(code, none, true).is_some(), "{code:?}");
         }
-        for code in [KeyCode::KeyK, KeyCode::KeyM, KeyCode::KeyF, KeyCode::KeyD, KeyCode::KeyR, KeyCode::KeyS, KeyCode::KeyW, KeyCode::Escape] {
+        for code in [
+            KeyCode::KeyK,
+            KeyCode::KeyM,
+            KeyCode::KeyF,
+            KeyCode::KeyD,
+            KeyCode::KeyR,
+            KeyCode::KeyS,
+            KeyCode::KeyW,
+            KeyCode::Escape,
+        ] {
             assert_eq!(action(code, none, true), None, "{code:?}");
         }
     }

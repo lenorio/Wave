@@ -4,10 +4,10 @@
 use crate::ahead::Ahead;
 use crate::api::{Account, Api, Batch, Res, StreamUrl, Track, WaveSession, WAVE};
 use crate::config::log;
+use crate::decode::Decoded;
 use crate::eq::{Eq, EqParams};
 use crate::fade::{Fade, FadeOut};
 use crate::output::Output;
-use crate::decode::Decoded;
 use crate::stream::Buf;
 use rodio::{Sink, Source as _};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -40,8 +40,16 @@ pub enum Source {
     #[default]
     Wave,
     /// Волна по станции: `artist:ID`, `track:ID`, `album:ID`, `playlist:UID_KIND`.
-    Seed { station: String, header: String, title: String },
-    List { kind: ListKind, id: String, title: String },
+    Seed {
+        station: String,
+        header: String,
+        title: String,
+    },
+    List {
+        kind: ListKind,
+        id: String,
+        title: String,
+    },
 }
 
 impl Source {
@@ -123,17 +131,31 @@ pub enum Cmd {
     Wave(Source),
     /// Заново начать «Мою волну» с настройками (seeds `setting…`).
     TuneWave(Vec<String>),
-    Vibe { source: Source, extra_seeds: Vec<String> },
-    PlayList { source: Source, tracks: Vec<Track>, start: usize, after: After },
+    Vibe {
+        source: Source,
+        extra_seeds: Vec<String>,
+    },
+    PlayList {
+        source: Source,
+        tracks: Vec<Track>,
+        start: usize,
+        after: After,
+    },
     /// Перейти к треку из очереди (индекс в `upcoming`).
     Jump(usize),
     /// Удалить ожидающий трек, если эта строка очереди ещё не успела измениться.
-    RemoveQueued { index: usize, id: String },
+    RemoveQueued {
+        index: usize,
+        id: String,
+    },
     Repeat(Repeat),
     Shuffle(bool),
     /// «Играть следующим» (`next`) или «Добавить в конец очереди»: трек или весь альбом и
     /// плейлист, в своём порядке.
-    Enqueue { tracks: Vec<Track>, next: bool },
+    Enqueue {
+        tracks: Vec<Track>,
+        next: bool,
+    },
     /// Переключатель «Треки 18+».
     AllowExplicit(bool),
     /// Сколько треки перетекают друг в друга; ноль — без кроссфейда.
@@ -177,7 +199,13 @@ impl Player {
         let likes: Likes = Default::default();
         let eq: Arc<EqParams> = Default::default();
         let dislikes: Likes = Default::default();
-        let p = Player { tx: tx.clone(), shared: shared.clone(), likes: likes.clone(), dislikes: dislikes.clone(), eq: eq.clone() };
+        let p = Player {
+            tx: tx.clone(),
+            shared: shared.clone(),
+            likes: likes.clone(),
+            dislikes: dislikes.clone(),
+            eq: eq.clone(),
+        };
         thread::Builder::new()
             .name("audio".into())
             .spawn(move || {
@@ -208,11 +236,7 @@ impl Player {
         }
         let position = seconds.clamp(0.0, state.duration);
         let request = state.seek_request.wrapping_add(1);
-        let command = Msg::Seek {
-            seconds: position,
-            track_generation: state.track_generation,
-            request,
-        };
+        let command = Msg::Seek { seconds: position, track_generation: state.track_generation, request };
         self.tx.send(command).ok()?;
         state.seek_request = request;
         state.position = position;
@@ -230,7 +254,6 @@ impl Player {
     pub fn is_disliked(&self, id: &str) -> bool {
         self.dislikes.lock().unwrap().contains(id)
     }
-
 }
 
 /// Сколько живёт сессия волны без прослушивания: оригинал начинает новую через 9 часов.
@@ -333,7 +356,12 @@ fn open_surround() -> Option<Output> {
     let cfg = dev
         .supported_output_configs()
         .ok()?
-        .find(|c| c.sample_format() == SampleFormat::I32 && c.channels() == def.channels() && c.min_sample_rate() <= rate && rate <= c.max_sample_rate())?
+        .find(|c| {
+            c.sample_format() == SampleFormat::I32
+                && c.channels() == def.channels()
+                && c.min_sample_rate() <= rate
+                && rate <= c.max_sample_rate()
+        })?
         .with_sample_rate(rate);
     let out = Output::open_with(&dev, cfg).ok()?;
     log(format!("аудиовыход: {} каналов, i32", def.channels()));
@@ -410,7 +438,8 @@ fn fetch_resume(api: &Api) -> Res<Option<Resume>> {
     let Some(index) = tracks.iter().position(|t| t.id == current) else { return Ok(None) };
     let track = &tracks[index];
     let artist = |id: &str| track.artist_list.iter().find(|a| a.id == id).map(|a| a.name.clone()).unwrap_or_default();
-    let album = |id: &str| if track.album_id.as_deref() == Some(id) { track.album_title.clone() } else { String::new() };
+    let album =
+        |id: &str| if track.album_id.as_deref() == Some(id) { track.album_title.clone() } else { String::new() };
     let entity = p.entity_id.clone();
     let source = match p.entity_type.as_str() {
         "RADIO" if entity == WAVE => Source::Wave,
@@ -443,11 +472,9 @@ fn fetch_resume(api: &Api) -> Res<Option<Resume>> {
 
 /// Перемешивание без лишних зависимостей (xorshift от времени).
 pub fn shuffle<T>(v: &mut [T]) {
-    let mut x = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(1)
-        | 1;
+    let mut x =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1)
+            | 1;
     for i in (1..v.len()).rev() {
         x ^= x << 13;
         x ^= x >> 7;
@@ -553,11 +580,18 @@ struct Engine {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Reaction { Like, Dislike }
+enum Reaction {
+    Like,
+    Dislike,
+}
 
 impl Reaction {
     fn applied(self, saved: Option<Self>, remove: bool) -> Option<Self> {
-        if remove { saved.filter(|old| *old != self) } else { Some(self) }
+        if remove {
+            saved.filter(|old| *old != self)
+        } else {
+            Some(self)
+        }
     }
 }
 
@@ -711,7 +745,12 @@ impl Engine {
 
     /// Пора ли начать кроссфейд: до конца трека осталось его время и следующий трек уже скачан.
     fn crossfade_due(&self) -> bool {
-        if self.crossfade.is_zero() || !self.loaded || self.paused || self.fading.is_some() || self.repeat == Repeat::One {
+        if self.crossfade.is_zero()
+            || !self.loaded
+            || self.paused
+            || self.fading.is_some()
+            || self.repeat == Repeat::One
+        {
             return false;
         }
         let next_ready = match (self.queue.front(), &self.prefetch) {
@@ -786,7 +825,11 @@ impl Engine {
         let again = self.broke_at.is_some_and(|at| at.elapsed() < BROKEN_AGAIN);
         self.broke_at = Some(Instant::now());
         let pos = self.pos();
-        log(if again { "выход сломался снова, пауза до Play" } else { "выход сломался, переоткрывается" });
+        log(if again {
+            "выход сломался снова, пауза до Play"
+        } else {
+            "выход сломался, переоткрывается"
+        });
         self.reopen_output(pos, !again);
     }
 
@@ -866,13 +909,10 @@ impl Engine {
             return;
         }
         // Фидбек идёт с пакетом самого трека: следующий пакет часто приходит, пока доигрывает прошлый.
-        let batch = track
-            .map(|t| t.batch_id.clone())
-            .filter(|b| !b.is_empty())
-            .unwrap_or_else(|| self.batch_id.clone());
-        let length = track
-            .filter(|t| kind == "trackFinished" && t.duration_ms > 0)
-            .map(|t| t.duration_ms as f64 / 1000.0);
+        let batch =
+            track.map(|t| t.batch_id.clone()).filter(|b| !b.is_empty()).unwrap_or_else(|| self.batch_id.clone());
+        let length =
+            track.filter(|t| kind == "trackFinished" && t.duration_ms > 0).map(|t| t.duration_ms as f64 / 1000.0);
         let track = track.map(|t| t.full_id());
         let session = self.session.clone();
         let from = self.rotor_from();
@@ -935,7 +975,9 @@ impl Engine {
             Source::List { kind, id, .. } => match kind {
                 ListKind::Album => list("desktop-album-album-default", "album", Some(id.clone()), None),
                 ListKind::Artist => list("desktop-artist-artist-default", "artist", Some(id.clone()), None),
-                ListKind::Playlist => list("desktop-playlist-playlist-default", "playlist", Some(id.clone()), Some(id.clone())),
+                ListKind::Playlist => {
+                    list("desktop-playlist-playlist-default", "playlist", Some(id.clone()), Some(id.clone()))
+                }
                 ListKind::Likes => {
                     let likes = format!("{}:3", self.uid);
                     list("desktop-playlist-playlist-default", "playlist", Some(likes.clone()), Some(likes))
@@ -1029,7 +1071,8 @@ impl Engine {
     /// queue для следующего пакета, как у оригинала: трек, на котором сменился трек, и тот,
     /// что заиграл после него. Всю историю оригинал туда не кладёт.
     fn rotor_queue(&self) -> Vec<String> {
-        let mut q: Vec<String> = self.history.last().filter(|t| !t.batch_id.is_empty()).map(|t| t.full_id()).into_iter().collect();
+        let mut q: Vec<String> =
+            self.history.last().filter(|t| !t.batch_id.is_empty()).map(|t| t.full_id()).into_iter().collect();
         if let Some(c) = &self.current {
             q.push(c.full_id());
         }
@@ -1090,19 +1133,19 @@ impl Engine {
 
     /// Состояние движка → Shared для UI.
     fn sync(&mut self) {
-        let playing = self.loaded && !self.paused && self.sink().map(|s| !s.is_paused()).unwrap_or(false);
-        let pos = if self.loaded { self.pos() } else { 0.0 };
-        let next = self.queue.iter().take(30);
-        let mut s = self.shared.lock().unwrap();
-        s.playing = playing;
-        if s.seek_request == self.handled_seek || s.track.is_none() {
-            s.position = pos;
+        let playing = self.loaded && !self.paused && self.sink().is_some_and(|sink| !sink.is_paused());
+        let position = if self.loaded { self.pos() } else { 0.0 };
+        let upcoming = self.queue.iter().take(30);
+        let mut state = self.shared.lock().unwrap();
+        state.playing = playing;
+        if state.seek_request == self.handled_seek || state.track.is_none() {
+            state.position = position;
         }
-        s.volume = self.volume;
-        s.repeat = self.repeat;
-        s.shuffle = self.shuffle;
-        if !s.upcoming.iter().eq(next.clone()) {
-            s.upcoming = next.cloned().collect();
+        state.volume = self.volume;
+        state.repeat = self.repeat;
+        state.shuffle = self.shuffle;
+        if !state.upcoming.iter().eq(upcoming.clone()) {
+            state.upcoming = upcoming.cloned().collect();
         }
     }
 
@@ -1115,7 +1158,9 @@ impl Engine {
         self.check_stall();
         // Пока играет, позиция уходит в Ynison раз в минуту: закроют приложение — потеряется не больше.
         let playing = self.loaded && !self.paused;
-        if self.ynison_due.is_some_and(|at| Instant::now() >= at) || (playing && self.ynison_at.elapsed() >= YNISON_EVERY) {
+        if self.ynison_due.is_some_and(|at| Instant::now() >= at)
+            || (playing && self.ynison_at.elapsed() >= YNISON_EVERY)
+        {
             self.publish();
         }
         if let Some(at) = self.retry_at {
@@ -1257,16 +1302,22 @@ impl Engine {
                 Err(e) => log(format!("dislikes: {e}")),
             },
             Msg::ReactionFinished { uid, id, seq, kind, remove, result } => {
-                if uid != self.uid { return; }
+                if uid != self.uid {
+                    return;
+                }
                 let Some(write) = self.reaction_writes.get_mut(&id) else { return };
-                if seq < write.first { return; }
+                if seq < write.first {
+                    return;
+                }
                 if result.is_ok() {
                     write.saved = kind.applied(write.saved, remove);
                     write.confirmed = true;
                 }
                 if seq == write.latest {
                     let saved = write.saved;
-                    if !write.confirmed { self.reaction_writes.remove(&id); }
+                    if !write.confirmed {
+                        self.reaction_writes.remove(&id);
+                    }
                     self.show_reaction(&id, saved);
                 }
                 if let Err(e) = result {
@@ -1301,7 +1352,9 @@ impl Engine {
                 }
                 let waiting = !self.loaded && self.current.as_ref().map(|t| t.id == id).unwrap_or(false);
                 if quality != crate::api::QUALITY.load(std::sync::atomic::Ordering::Relaxed) {
-                    if waiting { self.start_download(); }
+                    if waiting {
+                        self.start_download();
+                    }
                     return;
                 }
                 match res {
@@ -1383,7 +1436,9 @@ impl Engine {
                     self.audio = None;
                 }
                 #[cfg(not(target_os = "android"))]
-                if let Some(sink) = self.sink() { sink.pause(); }
+                if let Some(sink) = self.sink() {
+                    sink.pause();
+                }
                 self.publish_soon();
             }
             Cmd::Next => {
@@ -1422,7 +1477,9 @@ impl Engine {
                 let Some(track) = self.current.clone() else { return };
                 let remove = self.dislikes.lock().unwrap().contains(&track.id);
                 self.write_reaction(&track, Reaction::Dislike, remove, done);
-                if !remove { self.advance(End::Dislike); }
+                if !remove {
+                    self.advance(End::Dislike);
+                }
             }
             Cmd::DislikeTrack(track, done) => {
                 let remove = self.dislikes.lock().unwrap().contains(&track.id);
@@ -1548,16 +1605,26 @@ impl Engine {
         for id in ids {
             if let Some(write) = self.reaction_writes.get_mut(&id) {
                 // Пока первый запрос ещё выполняется, снимок уточняет состояние для отката.
-                if !write.confirmed { write.saved = Some(kind); }
+                if !write.confirmed {
+                    write.saved = Some(kind);
+                }
                 continue;
             }
             match kind {
-                Reaction::Like => { self.dislikes.lock().unwrap().remove(&id); changed |= likes.insert(id); }
-                Reaction::Dislike => { changed |= likes.remove(&id); self.dislikes.lock().unwrap().insert(id); }
+                Reaction::Like => {
+                    self.dislikes.lock().unwrap().remove(&id);
+                    changed |= likes.insert(id);
+                }
+                Reaction::Dislike => {
+                    changed |= likes.remove(&id);
+                    self.dislikes.lock().unwrap().insert(id);
+                }
             }
         }
         drop(likes);
-        if changed { self.likes_changed(); }
+        if changed {
+            self.likes_changed();
+        }
         self.sh().disliked = self.current.as_ref().is_some_and(|t| self.dislikes.lock().unwrap().contains(&t.id));
     }
 
@@ -1565,21 +1632,35 @@ impl Engine {
         let mut likes = self.likes.lock().unwrap();
         let changed = if state == Some(Reaction::Like) { likes.insert(id.to_string()) } else { likes.remove(id) };
         drop(likes);
-        if changed { self.likes_changed(); }
+        if changed {
+            self.likes_changed();
+        }
         let disliked = state == Some(Reaction::Dislike);
-        if disliked { self.dislikes.lock().unwrap().insert(id.to_string()); } else { self.dislikes.lock().unwrap().remove(id); }
-        if self.current.as_ref().is_some_and(|t| t.id == id) { self.sh().disliked = disliked; }
+        if disliked {
+            self.dislikes.lock().unwrap().insert(id.to_string());
+        } else {
+            self.dislikes.lock().unwrap().remove(id);
+        }
+        if self.current.as_ref().is_some_and(|t| t.id == id) {
+            self.sh().disliked = disliked;
+        }
     }
 
     fn write_reaction(&mut self, track: &Track, kind: Reaction, remove: bool, done: Option<LikeCompleted>) {
         let Some(api) = self.api.clone() else { return };
-        let old = if self.likes.lock().unwrap().contains(&track.id) { Some(Reaction::Like) }
-            else if self.dislikes.lock().unwrap().contains(&track.id) { Some(Reaction::Dislike) } else { None };
+        let old = if self.likes.lock().unwrap().contains(&track.id) {
+            Some(Reaction::Like)
+        } else if self.dislikes.lock().unwrap().contains(&track.id) {
+            Some(Reaction::Dislike)
+        } else {
+            None
+        };
         self.reaction_seq += 1;
         let seq = self.reaction_seq;
-        self.reaction_writes.entry(track.id.clone()).or_insert(ReactionWrite {
-            first: seq, latest: seq, saved: old, confirmed: false,
-        }).latest = seq;
+        self.reaction_writes
+            .entry(track.id.clone())
+            .or_insert(ReactionWrite { first: seq, latest: seq, saved: old, confirmed: false })
+            .latest = seq;
         self.show_reaction(&track.id, kind.applied(old, remove));
         let (uid, track, tx) = (self.uid.clone(), track.clone(), self.tx.clone());
         let _ = self.bg.send(Box::new(move || {
@@ -1588,7 +1669,9 @@ impl Engine {
                 Reaction::Like => api.like(&uid, &id, remove),
                 Reaction::Dislike => api.dislike(&uid, &id, remove),
             };
-            if let Some(done) = done { done(&track, !remove, &result); }
+            if let Some(done) = done {
+                done(&track, !remove, &result);
+            }
             let _ = tx.send(Msg::ReactionFinished { uid, id: track.id, seq, kind, remove, result });
         }));
     }
@@ -1700,7 +1783,8 @@ impl Engine {
             self.queue.iter().any(|q| q.id == t.id) || (!replace && self.current.as_ref().is_some_and(|c| c.id == t.id))
         };
         let no_explicit = !crate::api::allow_explicit();
-        let tracks: Vec<Track> = b.tracks.iter().filter(|t| !queued(t) && !(no_explicit && t.explicit)).cloned().collect();
+        let tracks: Vec<Track> =
+            b.tracks.iter().filter(|t| !queued(t) && !(no_explicit && t.explicit)).cloned().collect();
         self.queue.extend(tracks);
         if replace {
             self.advance(End::Restart);
@@ -1830,7 +1914,9 @@ impl Engine {
     fn defer_explicit(&mut self) {
         if let Some(list) = &mut self.list {
             self.queue.retain(|track| {
-                if track.explicit { list.deferred.push_back(track.clone()); }
+                if track.explicit {
+                    list.deferred.push_back(track.clone());
+                }
                 !track.explicit
             });
         }
@@ -1855,9 +1941,13 @@ impl Engine {
                 self.play_from_queue();
                 return;
             }
-            if self.sh().status == Status::Ready { self.fetch_batch(); }
+            if self.sh().status == Status::Ready {
+                self.fetch_batch();
+            }
         }
-        if let Some(sink) = self.sink() { sink.play(); }
+        if let Some(sink) = self.sink() {
+            sink.play();
+        }
     }
 
     fn play_from_queue(&mut self) {
@@ -1865,7 +1955,9 @@ impl Engine {
         if blocked_list {
             self.defer_explicit();
         } else if crate::api::allow_explicit() {
-            if let Some(list) = &mut self.list { self.queue.append(&mut list.deferred); }
+            if let Some(list) = &mut self.list {
+                self.queue.append(&mut list.deferred);
+            }
         } else {
             self.queue.retain(|t| !t.explicit);
         }
@@ -1890,7 +1982,9 @@ impl Engine {
             None => {
                 self.current = None;
                 self.current_buf = None;
-                if self.list.is_some() { self.paused = true; }
+                if self.list.is_some() {
+                    self.paused = true;
+                }
                 self.gen += 1;
                 let mut s = self.sh();
                 s.track = None;
@@ -2182,7 +2276,8 @@ mod tests {
 
     #[test]
     fn login_retries_after_network_error() {
-        let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+        let mut e =
+            Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
         e.api = Some(Api::new(""));
         // Сеть: ошибка показывается один раз, вход повторится через 2 с.
         e.handle(Msg::Account(Err("сеть: operation timed out".into())));
@@ -2205,7 +2300,8 @@ mod tests {
 
     #[test]
     fn wave_skip_keeps_tracks_returned_by_back() {
-        let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+        let mut e =
+            Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
         let t = |id: u32| {
             let mut t = crate::api::parse_track(&serde_json::json!({"id": id, "title": "t"})).unwrap();
             t.batch_id = "b".into();
@@ -2221,7 +2317,8 @@ mod tests {
 
     #[test]
     fn enqueued_list_keeps_its_order() {
-        let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+        let mut e =
+            Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
         let t = |id: u32| crate::api::parse_track(&serde_json::json!({"id": id, "title": "t"})).unwrap();
         let ids = |e: &Engine| e.queue.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
         e.queue.push_back(t(1));
@@ -2233,12 +2330,14 @@ mod tests {
 
     #[test]
     fn remove_queued_ignores_stale_index_and_keeps_current_track() {
-        let mut engine = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+        let mut engine =
+            Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
         let track = |id| crate::api::parse_track(&serde_json::json!({"id": id, "title": "test"})).unwrap();
         engine.current = Some(track(1));
         engine.queue.extend([track(2), track(3)]);
         engine.returned = 1;
-        engine.list = Some(ListPlay { deferred: VecDeque::new(), all: vec![track(1), track(2), track(3)], after: After::Loop });
+        engine.list =
+            Some(ListPlay { deferred: VecDeque::new(), all: vec![track(1), track(2), track(3)], after: After::Loop });
         engine.cmd(Cmd::RemoveQueued { index: 0, id: "3".into() });
         assert_eq!(engine.queue.len(), 2);
         engine.cmd(Cmd::RemoveQueued { index: 0, id: "2".into() });
@@ -2250,8 +2349,10 @@ mod tests {
 
     #[test]
     fn closing_while_restored_track_loads_keeps_ynison_position() {
-        let mut engine = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
-        let track = crate::api::parse_track(&serde_json::json!({"id": 7, "title": "Track", "durationMs": 120000})).unwrap();
+        let mut engine =
+            Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+        let track =
+            crate::api::parse_track(&serde_json::json!({"id": 7, "title": "Track", "durationMs": 120000})).unwrap();
         engine.apply_resume(Resume { source: Source::Wave, tracks: vec![track], index: 0, position: 37.5 });
         assert!(!engine.loaded);
         let now = engine.ynison_now().unwrap();
@@ -2262,8 +2363,15 @@ mod tests {
     #[test]
     fn seek_keeps_latest_position_until_audio_acknowledges_it() {
         let (tx, rx) = mpsc::channel();
-        let mut e = Engine::new(tx.clone(), Default::default(), Default::default(), Arc::new(|| {}), Default::default());
-        let player = Player { tx, shared: e.shared.clone(), likes: e.likes.clone(), dislikes: e.dislikes.clone(), eq: e.eq.clone() };
+        let mut e =
+            Engine::new(tx.clone(), Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+        let player = Player {
+            tx,
+            shared: e.shared.clone(),
+            likes: e.likes.clone(),
+            dislikes: e.dislikes.clone(),
+            eq: e.eq.clone(),
+        };
         e.loaded = true;
         e.held_pos = Some(10.0);
         e.sh().track = crate::api::parse_track(&serde_json::json!({"id": 1, "title": "seek"}));
@@ -2295,7 +2403,8 @@ mod tests {
 
     #[test]
     fn dislike_survives_an_earlier_like_reply() {
-        let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+        let mut e =
+            Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
         let (bg, _jobs) = mpsc::channel();
         e.bg = bg;
         e.api = Some(Api::new(""));
@@ -2304,26 +2413,47 @@ mod tests {
         e.current = Some(track.clone());
         e.toggle_like(track, None);
         e.cmd(Cmd::Dislike(None));
-        e.handle(Msg::ReactionFinished { uid: "account".into(), id: "7".into(), seq: 1, kind: Reaction::Like, remove: false, result: Ok(()) });
+        e.handle(Msg::ReactionFinished {
+            uid: "account".into(),
+            id: "7".into(),
+            seq: 1,
+            kind: Reaction::Like,
+            remove: false,
+            result: Ok(()),
+        });
         assert!(!e.likes.lock().unwrap().contains("7"));
         assert!(e.dislikes.lock().unwrap().contains("7"));
         e.handle(Msg::Likes("account".into(), Ok(vec!["7".into()])));
         assert!(!e.likes.lock().unwrap().contains("7"));
-        e.handle(Msg::ReactionFinished { uid: "account".into(), id: "7".into(), seq: 2, kind: Reaction::Dislike,
-            remove: false, result: Err("offline".into()) });
+        e.handle(Msg::ReactionFinished {
+            uid: "account".into(),
+            id: "7".into(),
+            seq: 2,
+            kind: Reaction::Dislike,
+            remove: false,
+            result: Err("offline".into()),
+        });
         assert!(e.likes.lock().unwrap().contains("7"));
         assert!(!e.dislikes.lock().unwrap().contains("7"));
     }
 
     #[test]
     fn queued_likes_keep_the_last_saved_state_on_error() {
-        let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+        let mut e =
+            Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
         let (bg, _jobs) = mpsc::channel();
         e.bg = bg;
         e.api = Some(Api::new(""));
         e.uid = "account".into();
         let track = crate::api::parse_track(&serde_json::json!({"id": 7, "title": "Track"})).unwrap();
-        let reply = |seq, remove, result| Msg::ReactionFinished { uid: "account".into(), id: "7".into(), seq, kind: Reaction::Like, remove, result };
+        let reply = |seq, remove, result| Msg::ReactionFinished {
+            uid: "account".into(),
+            id: "7".into(),
+            seq,
+            kind: Reaction::Like,
+            remove,
+            result,
+        };
         e.toggle_like(track.clone(), None);
         e.toggle_like(track.clone(), None);
         e.handle(reply(1, false, Ok(())));
@@ -2355,11 +2485,13 @@ mod tests {
 #[cfg(test)]
 #[test]
 fn explicit_filter_survives_repeat_and_previous() {
-    let mut engine = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+    let mut engine =
+        Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
     let blocked = crate::api::parse_track(&serde_json::json!({"id":1,"title":"E","explicit":true})).unwrap();
     let allowed = crate::api::parse_track(&serde_json::json!({"id":2,"title":"A"})).unwrap();
     let previous = crate::api::ALLOW_EXPLICIT.swap(false, std::sync::atomic::Ordering::Relaxed);
-    engine.list = Some(ListPlay { deferred: VecDeque::new(), all: vec![blocked.clone(), allowed.clone()], after: After::Loop });
+    engine.list =
+        Some(ListPlay { deferred: VecDeque::new(), all: vec![blocked.clone(), allowed.clone()], after: After::Loop });
     engine.repeat = Repeat::All;
     engine.play_from_queue();
     let repeated = engine.current.take().map(|t| t.id);
@@ -2395,12 +2527,17 @@ fn explicit_filter_survives_repeat_and_previous() {
 #[cfg(test)]
 #[test]
 fn wave_drops_list_repeat_and_keeps_track_repeat() {
-    let mut engine = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+    let mut engine =
+        Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
     engine.repeat = Repeat::All;
     engine.cmd(Cmd::Wave(Source::Wave));
     let after_list = engine.repeat;
     engine.cmd(Cmd::Repeat(Repeat::One));
-    engine.cmd(Cmd::Wave(Source::Seed { station: "activity:road-trip".into(), header: String::new(), title: String::new() }));
+    engine.cmd(Cmd::Wave(Source::Seed {
+        station: "activity:road-trip".into(),
+        header: String::new(),
+        title: String::new(),
+    }));
     assert_eq!(after_list, Repeat::Off);
     assert_eq!(engine.repeat, Repeat::One);
 }

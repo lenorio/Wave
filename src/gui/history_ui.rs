@@ -38,9 +38,9 @@ fn days(data: &Data) -> &[Day] {
     }
 }
 
-impl Ctx {
+impl AppContext {
     pub(super) fn enter_history(self: &Rc<Self>) {
-        if let Some(net) = self.st.borrow().net.clone() {
+        if let Some(net) = self.state.borrow().net.clone() {
             if net.peek("history").is_some() {
                 net.refresh("history");
             }
@@ -51,7 +51,7 @@ impl Ctx {
     pub(super) fn refresh_history(self: &Rc<Self>) {
         let ui = self.ui();
         let app = ui.global::<App>();
-        let Some(net) = self.st.borrow().net.clone() else { return };
+        let Some(net) = self.state.borrow().net.clone() else { return };
         match net.get("history") {
             None => app.set_hist_loading(HS.with(|h| h.borrow().shown.is_none())),
             Some(Err(e)) => {
@@ -70,7 +70,8 @@ impl Ctx {
 
     fn show_history(self: &Rc<Self>, data: Arc<Data>) {
         let today = chrono::Local::now().date_naive();
-        let (mut items, mut rows, mut ys, mut ends, mut tabs, mut tab_titles) = (vec![], vec![], vec![], vec![], vec![], vec![]);
+        let (mut items, mut rows, mut ys, mut ends, mut tabs, mut tab_titles) =
+            (vec![], vec![], vec![], vec![], vec![], vec![]);
         let mut push = |r: HistRow, row: Row, h: f32| {
             ys.push(r.y);
             ends.push(r.y + h);
@@ -202,7 +203,9 @@ impl Ctx {
         let days = days(&data);
         let (uri, size) = match row {
             Row::Group(d, g) => (days[d].groups[g].cover.clone(), self.size_for(58.0)),
-            Row::Track(d, g, t) if days[d].groups[g].kind != Kind::Album => (days[d].groups[g].tracks[t].cover.clone(), self.size_for(40.0)),
+            Row::Track(d, g, t) if days[d].groups[g].kind != Kind::Album => {
+                (days[d].groups[g].tracks[t].cover.clone(), self.size_for(40.0))
+            }
             _ => return,
         };
         let Some(uri) = uri else { return };
@@ -252,13 +255,13 @@ impl Ctx {
 
 pub(super) fn register(app: &App) {
     app.on_hist_scrolled(|top, height| {
-        with_ctx(|c| {
+        with_context(|c| {
             HS.with(|h| h.borrow_mut().view = (top, height));
             c.hist_window();
         })
     });
-    app.on_hist_cover(|i| with_ctx(|c| c.hist_cover(i.max(0) as usize)));
-    app.on_hist_play(|i| with_ctx(|c| c.hist_play(i.max(0) as usize)));
-    app.on_hist_like(|i| with_ctx(|c| c.hist_like(i.max(0) as usize)));
-    app.on_hist_open(|i| with_ctx(|c| c.hist_open(i.max(0) as usize)));
+    app.on_hist_cover(|i| with_context(|c| c.hist_cover(i.max(0) as usize)));
+    app.on_hist_play(|i| with_context(|c| c.hist_play(i.max(0) as usize)));
+    app.on_hist_like(|i| with_context(|c| c.hist_like(i.max(0) as usize)));
+    app.on_hist_open(|i| with_context(|c| c.hist_open(i.max(0) as usize)));
 }

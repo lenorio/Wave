@@ -83,11 +83,12 @@ pub fn flac_blocks(t: &Tags) -> Vec<crate::flac::Block> {
     }
     let year = t.year.map(|y| y.to_string()).unwrap_or_default();
     let track = t.track.map(|n| n.to_string()).unwrap_or_default();
-    let fields: Vec<String> = [("TITLE", t.title), ("ARTIST", t.artist), ("ALBUM", t.album), ("DATE", &year), ("TRACKNUMBER", &track)]
-        .into_iter()
-        .filter(|(_, v)| !v.is_empty())
-        .map(|(k, v)| format!("{k}={v}"))
-        .collect();
+    let fields: Vec<String> =
+        [("TITLE", t.title), ("ARTIST", t.artist), ("ALBUM", t.album), ("DATE", &year), ("TRACKNUMBER", &track)]
+            .into_iter()
+            .filter(|(_, v)| !v.is_empty())
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect();
     let mut vc = Vec::new();
     put(&mut vc, concat!("yamusic-rs ", env!("CARGO_PKG_VERSION")).as_bytes());
     vc.extend_from_slice(&(fields.len() as u32).to_le_bytes());
@@ -126,7 +127,14 @@ mod tests {
 
     #[test]
     fn roundtrip_len() {
-        let tag = id3(&Tags { title: "Песня", artist: "Исполнитель", album: "", year: Some(2010), track: Some(3), cover: Some(&[0xFF, 0xD8, 1, 2]) });
+        let tag = id3(&Tags {
+            title: "Песня",
+            artist: "Исполнитель",
+            album: "",
+            year: Some(2010),
+            track: Some(3),
+            cover: Some(&[0xFF, 0xD8, 1, 2]),
+        });
         assert_eq!(&tag[..3], b"ID3");
         assert_eq!(existing_id3_len(&tag), tag.len());
         assert_eq!(existing_id3_len(b"fLaC0000000000"), 0);
@@ -134,7 +142,14 @@ mod tests {
 
     #[test]
     fn vorbis_comment() {
-        let blocks = flac_blocks(&Tags { title: "Песня", artist: "Исполнитель", album: "", year: Some(2010), track: None, cover: None });
+        let blocks = flac_blocks(&Tags {
+            title: "Песня",
+            artist: "Исполнитель",
+            album: "",
+            year: Some(2010),
+            track: None,
+            cover: None,
+        });
         assert_eq!(blocks.len(), 1);
         let (kind, b) = &blocks[0];
         assert_eq!(*kind, 4);

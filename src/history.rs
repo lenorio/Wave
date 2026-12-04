@@ -118,7 +118,10 @@ fn fill(api: &Api, v: &mut Value) {
 
 fn parse(v: &Value) -> Vec<Day> {
     arr(v, "historyTabs")
-        .map(|tab| Day { date: str_of(tab, "date"), groups: arr(tab, "items").map(group).filter(|g| !g.tracks.is_empty()).collect() })
+        .map(|tab| Day {
+            date: str_of(tab, "date"),
+            groups: arr(tab, "items").map(group).filter(|g| !g.tracks.is_empty()).collect(),
+        })
         .filter(|d| !d.groups.is_empty())
         .collect()
 }
@@ -139,7 +142,8 @@ fn group(it: &Value) -> Group {
         "wave" => {
             let w = fm.get("wave").unwrap_or(&Value::Null);
             g.kind = Kind::Wave;
-            g.target = c.pointer("/data/itemId/seeds/0").and_then(|s| s.as_str()).unwrap_or(crate::api::WAVE).to_string();
+            g.target =
+                c.pointer("/data/itemId/seeds/0").and_then(|s| s.as_str()).unwrap_or(crate::api::WAVE).to_string();
             g.title = Some(str_of(w, "title")).filter(|t| !t.is_empty()).unwrap_or_else(|| "Моя волна".into());
             g.subtitle = Some(str_of(w, "header")).filter(|t| !t.is_empty()).unwrap_or_else(|| "Моя волна".into());
             g.cover = fm.get("simpleWaveForegroundImageUrl").and_then(|u| u.as_str()).map(String::from);
@@ -160,7 +164,8 @@ fn group(it: &Value) -> Group {
                 g.target = format!("playlist:{}:{}", p.uid, p.kind);
                 g.title = p.title;
                 g.cover = p.covers.into_iter().next();
-                g.subtitle = fm.get("tracksCount").and_then(|n| n.as_u64()).map(crate::net::tracks_word).unwrap_or_default();
+                g.subtitle =
+                    fm.get("tracksCount").and_then(|n| n.as_u64()).map(crate::net::tracks_word).unwrap_or_default();
             }
         }
         "artist" => {
@@ -206,13 +211,19 @@ mod tests {
 
     #[test]
     fn trims_to_limit() {
-        let tracks: Vec<Value> = (0..700).map(|i| json!({ "type": "track", "data": { "itemId": { "trackId": i.to_string() } } })).collect();
+        let tracks: Vec<Value> =
+            (0..700).map(|i| json!({ "type": "track", "data": { "itemId": { "trackId": i.to_string() } } })).collect();
         let mut v = json!({ "historyTabs": [
             { "date": "2026-01-02", "items": [{ "tracks": tracks }] },
             { "date": "2026-01-01", "items": [{ "tracks": tracks }, { "tracks": tracks }] },
         ]});
         trim(&mut v);
-        let n: Vec<usize> = v.pointer("/historyTabs").unwrap().as_array().unwrap().iter()
+        let n: Vec<usize> = v
+            .pointer("/historyTabs")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
             .flat_map(|t| t["items"].as_array().unwrap().iter().map(|i| i["tracks"].as_array().unwrap().len()))
             .collect();
         assert_eq!(n, [700, 300, 0]);

@@ -256,8 +256,8 @@ component TrackProgress {
     property <float> drag-position;
     out property <float> shown-position: dragging ? drag-position : App.position;
     property <length> inset: 9px;
-    property <length> travel: max(1px, root.width - 2 * inset);
-    property <length> progress: travel * max(0, min(1, shown-position / max(0.001, App.duration)));
+    property <length> rail-width: max(1px, root.width - 2 * inset);
+    property <length> filled-width: rail-width * max(0, min(1, shown-position / max(0.001, App.duration)));
 
     changed track-generation => { root.dragging = false; }
     changed ready => { if !root.ready { root.dragging = false; } }
@@ -267,7 +267,7 @@ component TrackProgress {
     }
 
     pure function position-at(x: length) -> float {
-        return App.duration * max(0, min(1, (x - root.inset) / root.travel));
+        return App.duration * max(0, min(1, (x - root.inset) / root.rail-width));
     }
 
     accessible-role: slider;
@@ -283,15 +283,21 @@ component TrackProgress {
     forward-focus: keyboard;
 
     Rectangle {
-        x: root.inset; width: root.travel; height: 4px;
-        border-radius: 2px; background: Colors.line;
+        x: root.inset;
+        width: root.rail-width;
+        height: 4px;
+        border-radius: 2px;
+        background: Colors.line;
         Rectangle {
-            x: 0; width: root.progress; height: parent.height;
-            border-radius: 2px; background: Colors.accent;
+            x: 0;
+            width: root.filled-width;
+            height: parent.height;
+            border-radius: 2px;
+            background: Colors.accent;
         }
     }
     Rectangle {
-        x: root.inset + root.progress - self.width / 2;
+        x: root.inset + root.filled-width - self.width / 2;
         width: 18px; height: self.width; border-radius: self.width / 2;
         background: root.ready ? Colors.accent : Colors.line;
         border-width: keyboard.has-focus ? 2px : 0px; border-color: Colors.ink;
@@ -747,11 +753,11 @@ component WaveRecommendation inherits Rectangle {
 component VibeWheel inherits Rectangle {
     in property <bool> ready;
     property <int> count: App.wheel.length + 1;
-    property <float> turn;
+    property <float> scroll-position;
     property <length> pitch: clamp(self.height / 5, 57px, 96px);
     clip: true;
 
-    changed count => { root.turn = root.wrap(root.turn); }
+    changed count => { root.scroll-position = root.wrap(root.scroll-position); }
 
     pure function wrap(value: float) -> float {
         return value - floor(value / root.count) * root.count;
@@ -759,7 +765,7 @@ component VibeWheel inherits Rectangle {
 
     function scroll(delta: length) -> EventResult {
         if delta == 0px || root.count < 2 { return reject; }
-        root.turn = root.wrap(root.turn - delta / App.wheel-notch);
+        root.scroll-position = root.wrap(root.scroll-position - delta / App.wheel-notch);
         return accept;
     }
 
@@ -773,11 +779,12 @@ component VibeWheel inherits Rectangle {
         enabled: root.ready;
         key-pressed(event) => {
             if event.text == Key.UpArrow || event.text == Key.DownArrow {
-                root.turn = root.wrap(round(root.turn) + (event.text == Key.UpArrow ? -1 : 1));
+                let step = event.text == Key.UpArrow ? -1 : 1;
+                root.scroll-position = root.wrap(round(root.scroll-position) + step);
                 return accept;
             }
             if event.text == Key.Return || event.text == " " {
-                root.activate(floor(root.wrap(round(root.turn))));
+                root.activate(floor(root.wrap(round(root.scroll-position))));
                 return accept;
             }
             return reject;
@@ -786,7 +793,7 @@ component VibeWheel inherits Rectangle {
 
     TouchArea { scroll-event(event) => { return root.scroll(event.delta-y); } }
     for index in root.count: WaveRecommendation {
-        property <float> distance: root.wrap(index - root.turn + root.count / 2.0) - root.count / 2.0;
+        property <float> distance: root.wrap(index - root.scroll-position + root.count / 2.0) - root.count / 2.0;
         property <length> displacement: distance * root.pitch;
         property <length> inset: min(34px, abs(distance) * abs(distance) * 5px);
         x: inset; y: (root.height - self.height) / 2 + displacement;

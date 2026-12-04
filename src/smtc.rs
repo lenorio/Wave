@@ -11,30 +11,30 @@ use std::time::{Duration, Instant};
 use windows::core::{factory, Interface, GUID, HSTRING, PCWSTR};
 use windows::Foundation::{TimeSpan, TypedEventHandler, Uri};
 use windows::Media::{
-    MediaPlaybackStatus, MediaPlaybackType, PlaybackPositionChangeRequestedEventArgs,
-    SystemMediaTransportControls, SystemMediaTransportControlsButton,
-    SystemMediaTransportControlsButtonPressedEventArgs,
+    MediaPlaybackStatus, MediaPlaybackType, PlaybackPositionChangeRequestedEventArgs, SystemMediaTransportControls,
+    SystemMediaTransportControlsButton, SystemMediaTransportControlsButtonPressedEventArgs,
     SystemMediaTransportControlsTimelineProperties,
 };
 use windows::Storage::Streams::RandomAccessStreamReference;
 use windows::Win32::Foundation::{HWND, PROPERTYKEY};
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
-    STGM_READ,
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
+    COINIT_MULTITHREADED, STGM_READ,
 };
 use windows::Win32::System::WinRT::{ISystemMediaTransportControlsInterop, RoInitialize, RO_INIT_MULTITHREADED};
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
-use windows::Win32::UI::Shell::{FOLDERID_Programs, IShellLinkW, KF_FLAG_CREATE, SHCNE_UPDATEITEM, SHCNF_PATHW, SHChangeNotify, SHGetKnownFolderPath, ShellLink};
+use windows::Win32::UI::Shell::{
+    FOLDERID_Programs, IShellLinkW, SHChangeNotify, SHGetKnownFolderPath, ShellLink, KF_FLAG_CREATE, SHCNE_UPDATEITEM,
+    SHCNF_PATHW,
+};
 use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
 
 const AUMID: &str = "WaveLite.Player";
 
 /// `System.AppUserModel.ID` (`{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}`, pid 5).
-const PKEY_APP_USER_MODEL_ID: PROPERTYKEY = PROPERTYKEY {
-    fmtid: GUID::from_u128(0x9F4C2855_9F79_4B39_A8D0_E1D42DE1D5F3),
-    pid: 5,
-};
+const PKEY_APP_USER_MODEL_ID: PROPERTYKEY =
+    PROPERTYKEY { fmtid: GUID::from_u128(0x9F4C2855_9F79_4B39_A8D0_E1D42DE1D5F3), pid: 5 };
 
 /// Задаёт AppUserModelID процесса, чтобы Windows 11 показывала имя и значок приложения
 /// в карточке системного плеера вместо «Unknown app». Вызывать в начале `main()` до создания окон.
@@ -103,8 +103,7 @@ pub fn register_window(hwnd: isize) -> windows::core::Result<()> {
 fn shortcut_matches(lnk: &Path, exe: &Path) -> bool {
     let lnk_w = HSTRING::from(lnk.as_os_str());
     unsafe {
-        let Ok(link) = CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER)
-        else {
+        let Ok(link) = CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER) else {
             return false;
         };
         let Ok(file) = link.cast::<IPersistFile>() else {
@@ -184,8 +183,9 @@ fn run(
             if let Ok(btn) = args.Button() {
                 match btn {
                     SystemMediaTransportControlsButton::Play => cb(Event::Play),
-                    SystemMediaTransportControlsButton::Pause
-                    | SystemMediaTransportControlsButton::Stop => cb(Event::Pause),
+                    SystemMediaTransportControlsButton::Pause | SystemMediaTransportControlsButton::Stop => {
+                        cb(Event::Pause)
+                    }
                     SystemMediaTransportControlsButton::Next => cb(Event::Next),
                     SystemMediaTransportControlsButton::Previous => cb(Event::Prev),
                     _ => {}
@@ -238,12 +238,10 @@ fn run(
 
         let dur = effective_duration(&s);
         let dur_changed = (dur - last_duration).abs() > 0.5;
-        let expected = last_pos
-            .map(|(at, pos)| if s.playing { pos + at.elapsed().as_secs_f32() } else { pos });
+        let expected = last_pos.map(|(at, pos)| if s.playing { pos + at.elapsed().as_secs_f32() } else { pos });
         let jumped = expected.is_some_and(|e| (e - s.position).abs() > 1.5);
 
-        if s.track.is_some() && dur > 0.0 && (track_changed || status_changed || dur_changed || jumped)
-        {
+        if s.track.is_some() && dur > 0.0 && (track_changed || status_changed || dur_changed || jumped) {
             update_timeline(&smtc, s.position, dur);
             last_duration = dur;
         }
@@ -284,11 +282,7 @@ fn update_metadata(smtc: &SystemMediaTransportControls, track: Option<&Track>) {
     };
     let _ = updater.SetType(MediaPlaybackType::Music);
     if let Ok(music) = updater.MusicProperties() {
-        let title = if t.version.is_empty() {
-            t.title.clone()
-        } else {
-            format!("{} ({})", t.title, t.version)
-        };
+        let title = if t.version.is_empty() { t.title.clone() } else { format!("{} ({})", t.title, t.version) };
         let _ = music.SetTitle(&HSTRING::from(&title));
         let _ = music.SetArtist(&HSTRING::from(&t.artists));
         if !t.album_title.is_empty() {

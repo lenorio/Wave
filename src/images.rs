@@ -28,8 +28,13 @@ enum Ask {
     Shown,
 }
 
-/// (адрес, размер, когда снимать)
-type Queue = Arc<(Mutex<Vec<(String, u32, Ask)>>, Condvar)>;
+struct ImageRequest {
+    cache_key: String,
+    pixels: u32,
+    cancellation: Ask,
+}
+
+type Queue = Arc<(Mutex<Vec<ImageRequest>>, Condvar)>;
 type Waiter = Box<dyn FnOnce(&Image)>;
 
 struct Entry {
@@ -74,28 +79,28 @@ fn decode(bytes: &[u8], px: u32) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
 
 fn worker(http: Client, queue: Queue) {
     loop {
-        let (url, px) = {
-            let (lock, cv) = &*queue;
-            let mut q = lock.lock().unwrap();
-            while q.is_empty() {
-                q = cv.wait(q).unwrap();
+        let request = {
+            let (pending, ready) = &*queue;
+            let mut pending = pending.lock().unwrap();
+            while pending.is_empty() {
+                pending = ready.wait(pending).unwrap();
             }
-            let (url, px, _) = q.pop().unwrap();
-            (url, px)
+            pending.pop().unwrap()
         };
-        let src = url.rsplit_once('#').map_or(url.as_str(), |(u, _)| u);
-        let buf = http
-            .get(src)
+        let ImageRequest { cache_key, pixels, .. } = request;
+        let url = cache_key.rsplit_once('#').map_or(cache_key.as_str(), |(url, _)| url);
+        let pixels = http
+            .get(url)
             .send()
-            .and_then(|r| r.error_for_status())
-            .and_then(|r| r.bytes())
-            .map_err(|e| log(format!("обложка {url}: {}", crate::config::chain(&e))))
+            .and_then(|response| response.error_for_status())
+            .and_then(|response| response.bytes())
+            .map_err(|error| log(format!("обложка {cache_key}: {}", crate::config::chain(&error))))
             .ok()
-            .and_then(|b| decode(&b, px));
+            .and_then(|bytes| decode(&bytes, pixels));
         let _ = slint::invoke_from_event_loop(move || {
-            CURRENT.with(|c| {
-                if let Some(images) = c.borrow().as_ref() {
-                    images.done(url, buf);
+            CURRENT.with(|current| {
+                if let Some(images) = current.borrow().as_ref() {
+                    images.done(cache_key, pixels);
                 }
             })
         });
@@ -110,7 +115,8 @@ impl Images {
             let (http, queue) = (http.clone(), queue.clone());
             std::thread::Builder::new().name(format!("img{i}")).spawn(move || worker(http, queue)).expect("img thread");
         }
-        let images = Images { inner: Default::default(), queue, lite: Rc::new(Cell::new(lite)), screen: Default::default() };
+        let images =
+            Images { inner: Default::default(), queue, lite: Rc::new(Cell::new(lite)), screen: Default::default() };
         CURRENT.with(|c| *c.borrow_mut() = Some(images.clone()));
         images
     }
@@ -160,19 +166,26 @@ impl Images {
         let first = !inner.waiting.contains_key(url);
         inner.waiting.entry(url.to_string()).or_default().push(Box::new(f));
         drop(inner);
-        let (lock, cv) = &*self.queue;
-        let mut q = lock.lock().unwrap();
+        let (pending, ready) = &*self.queue;
+        let mut pending = pending.lock().unwrap();
         if !first {
-            if let Some(e) = q.iter_mut().find(|e| e.0 == url) {
-                e.2 = e.2.min(ask);
+            if let Some(request) = pending.iter_mut().find(|request| request.cache_key == url) {
+                request.cancellation = request.cancellation.min(ask);
             }
             return;
         }
-        q.push((url.to_string(), px, ask));
-        let full = q.iter().filter(|e| e.2 == Ask::Shown).count() > QUEUED;
-        let old = if full { q.iter().position(|e| e.2 == Ask::Shown).map(|i| q.remove(i).0) } else { None };
-        drop(q);
-        cv.notify_one();
+        pending.push(ImageRequest { cache_key: url.to_string(), pixels: px, cancellation: ask });
+        let visible_requests = pending.iter().filter(|request| request.cancellation == Ask::Shown).count();
+        let old = if visible_requests > QUEUED {
+            pending
+                .iter()
+                .position(|request| request.cancellation == Ask::Shown)
+                .map(|index| pending.remove(index).cache_key)
+        } else {
+            None
+        };
+        drop(pending);
+        ready.notify_one();
         if let Some(old) = old {
             self.forget(&old);
         }
@@ -186,13 +199,17 @@ impl Images {
 
     /// Убрать из очереди отменяемые запросы, которые ещё не начали качать (ушли со страницы).
     pub fn cancel_pending(&self) {
-        let (lock, _) = &*self.queue;
-        let mut q = lock.lock().unwrap();
-        let dropped: Vec<String> = q.iter().filter(|e| e.2 != Ask::Never).map(|e| e.0.clone()).collect();
-        q.retain(|e| e.2 == Ask::Never);
-        drop(q);
-        for u in dropped {
-            self.forget(&u);
+        let (pending, _) = &*self.queue;
+        let mut pending = pending.lock().unwrap();
+        let cancelled: Vec<_> = pending
+            .iter()
+            .filter(|request| request.cancellation != Ask::Never)
+            .map(|request| request.cache_key.clone())
+            .collect();
+        pending.retain(|request| request.cancellation == Ask::Never);
+        drop(pending);
+        for key in cancelled {
+            self.forget(&key);
         }
     }
 

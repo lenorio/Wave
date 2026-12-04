@@ -4,12 +4,13 @@ use crate::config::log;
 use crate::sys::wide;
 use crate::tray::{emit, Event};
 use std::cell::{Cell, RefCell};
-use std::time::{Duration, Instant};
 use std::ptr::null;
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::UI::Shell::{
-    ITaskbarList3, TaskbarList, THBF_DISABLED, THBF_ENABLED, THBN_CLICKED, THB_FLAGS, THB_ICON, THB_TOOLTIP, THUMBBUTTON,
+    ITaskbarList3, TaskbarList, THBF_DISABLED, THBF_ENABLED, THBN_CLICKED, THB_FLAGS, THB_ICON, THB_TOOLTIP,
+    THUMBBUTTON,
 };
 use windows::Win32::UI::WindowsAndMessaging::HICON;
 use windows_sys::Win32::Foundation::{HWND as RawHwnd, LPARAM, LRESULT, WPARAM};
@@ -93,12 +94,15 @@ impl Glyph {
             Self::Like => include_bytes!("../ui/player-icons/not_liked.svg"),
             Self::Liked => include_bytes!("../ui/player-icons/liked.svg"),
         };
-        let raster = slint::Image::load_from_svg_data(svg).ok()
+        let raster = slint::Image::load_from_svg_data(svg)
+            .ok()
             .and_then(|image| image.to_rgba8())
             .and_then(|image| image::RgbaImage::from_raw(image.width(), image.height(), image.as_bytes().to_vec()));
-        let scaled = raster.map(|image| image::DynamicImage::ImageRgba8(image).resize(
-            (size - 3) as u32, (size - 3) as u32, image::imageops::FilterType::Lanczos3,
-        ).to_rgba8());
+        let scaled = raster.map(|image| {
+            image::DynamicImage::ImageRgba8(image)
+                .resize((size - 3) as u32, (size - 3) as u32, image::imageops::FilterType::Lanczos3)
+                .to_rgba8()
+        });
         const SUB: i32 = 4;
         let at = |p: i32, s: i32| (p as f32 + (s as f32 + 0.5) / SUB as f32) / size as f32;
         let mut bgra = Vec::with_capacity((size * size * 4) as usize);
@@ -119,7 +123,8 @@ impl Glyph {
         unsafe {
             let color = CreateBitmap(size, size, 1, 32, bgra.as_ptr() as _);
             let mask = CreateBitmap(size, size, 1, 1, null());
-            let icon = CreateIconIndirect(&ICONINFO { fIcon: 1, xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: color });
+            let icon =
+                CreateIconIndirect(&ICONINFO { fIcon: 1, xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: color });
             DeleteObject(color);
             DeleteObject(mask);
             HICON(icon)
@@ -131,8 +136,15 @@ impl Bar {
     fn buttons(&self) -> [THUMBBUTTON; 4] {
         let State { ready, has_track, playing, liked } = self.state;
         let play = if playing { (Glyph::Pause, "Пауза") } else { (Glyph::Play, "Воспроизведение") };
-        let like = if liked { (Glyph::Liked, "Убрать лайк") } else { (Glyph::Like, "Поставить лайк") };
-        [(PREV, (Glyph::Prev, "Предыдущая песня")), (PLAY, play), (NEXT, (Glyph::Next, "Следующая песня")), (LIKE, like)].map(|(id, (glyph, tip))| {
+        let like =
+            if liked { (Glyph::Liked, "Убрать лайк") } else { (Glyph::Like, "Поставить лайк") };
+        [
+            (PREV, (Glyph::Prev, "Предыдущая песня")),
+            (PLAY, play),
+            (NEXT, (Glyph::Next, "Следующая песня")),
+            (LIKE, like),
+        ]
+        .map(|(id, (glyph, tip))| {
             let mut b = THUMBBUTTON {
                 dwMask: THB_ICON | THB_TOOLTIP | THB_FLAGS,
                 iId: id,
@@ -165,10 +177,19 @@ fn install(hwnd: RawHwnd, state: State) -> windows::core::Result<Bar> {
         list.HrInit()?;
         let size = GetSystemMetrics(SM_CXSMICON);
         let ink = if crate::sys::taskbar_light_theme() { 0x1a } else { 0xff };
-        let icons = [Glyph::Prev, Glyph::Play, Glyph::Pause, Glyph::Next, Glyph::Like, Glyph::Liked].map(|g| g.icon(size, ink));
+        let icons =
+            [Glyph::Prev, Glyph::Play, Glyph::Pause, Glyph::Next, Glyph::Like, Glyph::Liked].map(|g| g.icon(size, ink));
         let button_created = RegisterWindowMessageW(wide("TaskbarButtonCreated").as_ptr());
         SetWindowSubclass(hwnd, Some(proc), 1, 0);
-        Ok(Bar { list, hwnd, button_created, icons, state, added: Cell::new(false), retry_at: Cell::new(Instant::now()) })
+        Ok(Bar {
+            list,
+            hwnd,
+            button_created,
+            icons,
+            state,
+            added: Cell::new(false),
+            retry_at: Cell::new(Instant::now()),
+        })
     }
 }
 

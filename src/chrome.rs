@@ -14,7 +14,12 @@ pub fn install(hwnd: HWND) {
 }
 
 unsafe extern "system" fn chrome_proc(
-    hwnd: HWND, message: u32, wp: usize, lp: isize, id: usize, _: usize,
+    hwnd: HWND,
+    message: u32,
+    wparam: usize,
+    lparam: isize,
+    subclass_id: usize,
+    _: usize,
 ) -> isize {
     use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
@@ -22,15 +27,22 @@ unsafe extern "system" fn chrome_proc(
     match message {
         WM_NCHITTEST => {
             // LPARAM packs signed screen coordinates, including monitors left of the primary.
-            let mut point = POINT { x: lp as i16 as i32, y: (lp >> 16) as i16 as i32 };
+            let mut point = POINT { x: lparam as i16 as i32, y: (lparam >> 16) as i16 as i32 };
             let mut bounds: RECT = std::mem::zeroed();
-            if ScreenToClient(hwnd, &mut point) != 0 && GetClientRect(hwnd, &mut bounds) != 0
-                && point.x >= 0 && point.x < bounds.right && point.y >= 0 && point.y < bounds.bottom
+            if ScreenToClient(hwnd, &mut point) != 0
+                && GetClientRect(hwnd, &mut bounds) != 0
+                && point.x >= 0
+                && point.x < bounds.right
+                && point.y >= 0
+                && point.y < bounds.bottom
             {
-                let scale = f64::from(match GetDpiForWindow(hwnd) { 0 => 96, dpi => dpi }) / 96.0;
-                let px = |logical: f64| (logical * scale).round() as i32;
+                let scale = f64::from(match GetDpiForWindow(hwnd) {
+                    0 => 96,
+                    dpi => dpi,
+                }) / 96.0;
+                let device_pixels = |logical: f64| (logical * scale).round() as i32;
                 if IsZoomed(hwnd) == 0 {
-                    let edge = px(RESIZE_EDGE);
+                    let edge = device_pixels(RESIZE_EDGE);
                     let top = point.y < edge;
                     let bottom = point.y >= bounds.bottom - edge;
                     let left = point.x < edge;
@@ -46,20 +58,26 @@ unsafe extern "system" fn chrome_proc(
                         (_, _, _, true) => HTRIGHT,
                         _ => HTCLIENT,
                     };
-                    if hit != HTCLIENT { return hit as isize; }
+                    if hit != HTCLIENT {
+                        return hit as isize;
+                    }
                 }
-                if point.y < px(CAPTION_HEIGHT) && point.x < bounds.right - px(CAPTION_BUTTONS_WIDTH) {
+                if point.y < device_pixels(CAPTION_HEIGHT)
+                    && point.x < bounds.right - device_pixels(CAPTION_BUTTONS_WIDTH)
+                {
                     return HTCAPTION as isize;
                 }
                 return HTCLIENT as isize;
             }
         }
-        WM_NCLBUTTONDBLCLK if wp == HTCAPTION as usize => {
+        WM_NCLBUTTONDBLCLK if wparam == HTCAPTION as usize => {
             ShowWindow(hwnd, if IsZoomed(hwnd) == 0 { SW_MAXIMIZE } else { SW_RESTORE });
             return 0;
         }
-        WM_NCDESTROY => { RemoveWindowSubclass(hwnd, Some(chrome_proc), id); }
+        WM_NCDESTROY => {
+            RemoveWindowSubclass(hwnd, Some(chrome_proc), subclass_id);
+        }
         _ => {}
     }
-    DefSubclassProc(hwnd, message, wp, lp)
+    DefSubclassProc(hwnd, message, wparam, lparam)
 }

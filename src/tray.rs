@@ -4,11 +4,13 @@
 use crate::config::log;
 use crate::sys::wide;
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
 use std::ptr::{null, null_mut};
+use std::rc::Rc;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::Shell::{Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW};
+use windows_sys::Win32::UI::Shell::{
+    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const CLASS: &str = "wave_lite_tray";
@@ -123,7 +125,8 @@ pub fn install(on_event: impl Fn(Event) + 'static, state: impl Fn() -> MenuState
         wc.hInstance = inst;
         wc.lpszClassName = class.as_ptr();
         RegisterClassW(&wc);
-        let hwnd = CreateWindowExW(0, class.as_ptr(), class.as_ptr(), 0, 0, 0, 0, 0, null_mut(), null_mut(), inst, null());
+        let hwnd =
+            CreateWindowExW(0, class.as_ptr(), class.as_ptr(), 0, 0, 0, 0, 0, null_mut(), null_mut(), inst, null());
         if hwnd.is_null() {
             log(format!("окно трея: {}", std::io::Error::last_os_error()));
             return;
@@ -133,7 +136,15 @@ pub fn install(on_event: impl Fn(Event) + 'static, state: impl Fn() -> MenuState
         let taskbar_created = RegisterWindowMessageW(msg.as_ptr());
         allow_message(hwnd, WM_TRAY);
         allow_message(hwnd, taskbar_created);
-        let tray = Tray { hwnd, icon, taskbar_created, failed: Cell::new(0), icon_ready: Cell::new(false), on_event: Rc::new(on_event), state: Box::new(state) };
+        let tray = Tray {
+            hwnd,
+            icon,
+            taskbar_created,
+            failed: Cell::new(0),
+            icon_ready: Cell::new(false),
+            on_event: Rc::new(on_event),
+            state: Box::new(state),
+        };
         tray.add_icon();
         TRAY.with(|t| *t.borrow_mut() = Some(tray));
     }

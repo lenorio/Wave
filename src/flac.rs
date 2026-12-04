@@ -41,7 +41,11 @@ fn children(mut b: &[u8]) -> Vec<([u8; 4], &[u8])> {
 }
 
 fn child<'a>(b: &'a [u8], kind: &[u8; 4]) -> Res<&'a [u8]> {
-    children(b).into_iter().find(|(k, _)| k == kind).map(|(_, c)| c).ok_or_else(|| format!("в MP4 нет {}", String::from_utf8_lossy(kind)))
+    children(b)
+        .into_iter()
+        .find(|(k, _)| k == kind)
+        .map(|(_, c)| c)
+        .ok_or_else(|| format!("в MP4 нет {}", String::from_utf8_lossy(kind)))
 }
 
 /// moov целиком: он маленький, кадры в mdat читаются потом по смещениям.
@@ -84,7 +88,13 @@ fn layout(moov: &[u8]) -> Res<Layout> {
     let stbl = children(moov)
         .into_iter()
         .filter(|(k, _)| k == b"trak")
-        .find_map(|(_, t)| child(t, b"mdia").and_then(|m| child(m, b"minf")).and_then(|m| child(m, b"stbl")).ok().filter(|s| has_flac(s)))
+        .find_map(|(_, t)| {
+            child(t, b"mdia")
+                .and_then(|m| child(m, b"minf"))
+                .and_then(|m| child(m, b"stbl"))
+                .ok()
+                .filter(|s| has_flac(s))
+        })
         .ok_or("в MP4 нет дорожки FLAC")?;
 
     let stsd = child(stbl, b"stsd")?;
@@ -117,8 +127,9 @@ fn layout(moov: &[u8]) -> Res<Layout> {
     };
 
     let stsc = child(stbl, b"stsc")?;
-    let runs: Vec<(usize, usize)> =
-        (0..be32(stsc, 4)? as usize).map(|i| Ok((be32(stsc, 8 + 12 * i)? as usize, be32(stsc, 12 + 12 * i)? as usize))).collect::<Res<_>>()?;
+    let runs: Vec<(usize, usize)> = (0..be32(stsc, 4)? as usize)
+        .map(|i| Ok((be32(stsc, 8 + 12 * i)? as usize, be32(stsc, 12 + 12 * i)? as usize)))
+        .collect::<Res<_>>()?;
 
     let mut parts: Vec<(u64, u64)> = Vec::new();
     let mut sample = 0;

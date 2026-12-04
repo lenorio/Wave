@@ -140,7 +140,18 @@ pub struct Eq<S> {
 
 impl<S: Source<Item = f32>> Eq<S> {
     pub fn new(inner: S, params: Arc<EqParams>) -> Self {
-        let mut eq = Eq { inner, params, version: 0, on: false, preamp: Ramp::new(1.0), frame: 0, bands: Vec::new(), state: Vec::new(), ch: 0, count: 0 };
+        let mut eq = Eq {
+            inner,
+            params,
+            version: 0,
+            on: false,
+            preamp: Ramp::new(1.0),
+            frame: 0,
+            bands: Vec::new(),
+            state: Vec::new(),
+            ch: 0,
+            count: 0,
+        };
         eq.refresh();
         // Новый трек начинает с уже установленного значения, без рампы.
         eq.preamp = Ramp::new(f32::from_bits(eq.params.preamp.load(Ordering::Relaxed)));

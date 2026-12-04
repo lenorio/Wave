@@ -18,7 +18,7 @@ const RETRIES: u32 = 4;
 #[derive(Default)]
 struct State {
     /// Сколько байтов уже в файле.
-    have: u64,
+    downloaded: u64,
     len: Option<u64>,
     done: bool,
     err: Option<String>,
@@ -27,12 +27,12 @@ struct State {
 pub struct Buf {
     file: File,
     state: Mutex<State>,
-    cv: Condvar,
+    data_ready: Condvar,
 }
 
 impl Buf {
     fn new() -> io::Result<Buf> {
-        Ok(Buf { file: temp_file()?, state: Mutex::default(), cv: Condvar::new() })
+        Ok(Buf { file: temp_file()?, state: Mutex::default(), data_ready: Condvar::new() })
     }
 
     /// Качает ответ в фоне. Если соединение оборвалось, `reopen` открывает файл заново с нужного
@@ -51,13 +51,15 @@ impl Buf {
                 if Arc::strong_count(&b) == 1 {
                     return;
                 }
-                let have = b.state.lock().unwrap().have;
+                let downloaded = b.state.lock().unwrap().downloaded;
                 let res = match resp.read(&mut chunk) {
-                    Ok(n) => write_at(&b.file, &chunk[..n], have).map(|()| n).map_err(|e| format!("временный файл: {e}")),
+                    Ok(n) => write_at(&b.file, &chunk[..n], downloaded)
+                        .map(|()| n)
+                        .map_err(|e| format!("временный файл: {e}")),
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                     Err(e) => {
-                        crate::config::log(format!("загрузка оборвалась на {have} байте: {e}"));
-                        match reconnect(&b, &mut reopen, have, &mut failures) {
+                        crate::config::log(format!("загрузка оборвалась на {downloaded} байте: {e}"));
+                        match reconnect(&b, &mut reopen, downloaded, &mut failures) {
                             Ok(next) => {
                                 resp = next;
                                 continue;
@@ -66,21 +68,21 @@ impl Buf {
                         }
                     }
                 };
-                let mut st = b.state.lock().unwrap();
+                let mut state = b.state.lock().unwrap();
                 match res {
-                    Ok(0) => st.done = true,
+                    Ok(0) => state.done = true,
                     Ok(n) => {
-                        st.have += n as u64;
+                        state.downloaded += n as u64;
                         failures = 0;
                     }
                     Err(e) => {
-                        st.err = Some(e);
-                        st.done = true;
+                        state.err = Some(e);
+                        state.done = true;
                     }
                 }
-                let done = st.done;
-                drop(st);
-                b.cv.notify_all();
+                let done = state.done;
+                drop(state);
+                b.data_ready.notify_all();
                 if done {
                     return;
                 }
@@ -100,15 +102,15 @@ impl Buf {
 
     /// Ждёт, пока придёт больше `pos` байтов или загрузка закончится.
     fn wait_past(&self, pos: u64) -> io::Result<MutexGuard<'_, State>> {
-        let mut st = self.state.lock().unwrap();
-        while st.have <= pos && !st.done {
-            let (next, t) = self.cv.wait_timeout(st, STALL).unwrap();
-            st = next;
-            if t.timed_out() && st.have <= pos && !st.done {
+        let mut state = self.state.lock().unwrap();
+        while state.downloaded <= pos && !state.done {
+            let (next, t) = self.data_ready.wait_timeout(state, STALL).unwrap();
+            state = next;
+            if t.timed_out() && state.downloaded <= pos && !state.done {
                 return Err(io::Error::new(io::ErrorKind::TimedOut, "трек перестал загружаться"));
             }
         }
-        Ok(st)
+        Ok(state)
     }
 }
 
@@ -190,16 +192,16 @@ pub struct Reader {
 
 impl Read for Reader {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
-        let st = self.buf.wait_past(self.pos)?;
-        let have = st.have;
-        if self.pos >= have {
-            return match &st.err {
+        let state = self.buf.wait_past(self.pos)?;
+        let downloaded = state.downloaded;
+        if self.pos >= downloaded {
+            return match &state.err {
                 Some(e) => Err(io::Error::other(e.clone())),
                 None => Ok(0),
             };
         }
-        drop(st);
-        let n = out.len().min((have - self.pos) as usize);
+        drop(state);
+        let n = out.len().min((downloaded - self.pos) as usize);
         let n = read_at(&self.buf.file, &mut out[..n], self.pos)?;
         self.pos += n as u64;
         Ok(n)
@@ -213,12 +215,12 @@ impl Seek for Reader {
             SeekFrom::Current(d) => self.pos.checked_add_signed(d),
             SeekFrom::End(d) => {
                 let len = {
-                    let st = self.buf.state.lock().unwrap();
-                    st.len
+                    let state = self.buf.state.lock().unwrap();
+                    state.len
                 };
                 let len = match len {
                     Some(n) => n,
-                    None => self.buf.wait_past(u64::MAX)?.have,
+                    None => self.buf.wait_past(u64::MAX)?.downloaded,
                 };
                 len.checked_add_signed(d)
             }
@@ -233,12 +235,12 @@ mod tests {
     use super::*;
 
     fn push(b: &Buf, data: &[u8], done: bool) {
-        let mut st = b.state.lock().unwrap();
-        write_at(&b.file, data, st.have).unwrap();
-        st.have += data.len() as u64;
-        st.done = done;
-        drop(st);
-        b.cv.notify_all();
+        let mut state = b.state.lock().unwrap();
+        write_at(&b.file, data, state.downloaded).unwrap();
+        state.downloaded += data.len() as u64;
+        state.done = done;
+        drop(state);
+        b.data_ready.notify_all();
     }
 
     #[test]

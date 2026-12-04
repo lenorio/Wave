@@ -7,9 +7,9 @@ mod ahead;
 mod api;
 mod assets;
 mod auth;
-mod client;
 #[cfg(windows)]
 mod chrome;
+mod client;
 mod config;
 mod decode;
 mod discord;
@@ -52,7 +52,11 @@ fn log_panics() {
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let thread = std::thread::current();
-        config::log(format!("паника в потоке «{}»: {}", thread.name().unwrap_or("без имени"), info.to_string().replace('\n', " ")));
+        config::log(format!(
+            "паника в потоке «{}»: {}",
+            thread.name().unwrap_or("без имени"),
+            info.to_string().replace('\n', " ")
+        ));
         default(info);
     }));
 }

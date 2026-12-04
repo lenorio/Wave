@@ -66,7 +66,18 @@ impl<S: Source<Item = f32> + Send + 'static> Ahead<S> {
             .expect("decode thread")
             .thread()
             .clone();
-        Ahead { resampler, shared, rx, worker, chunk: Vec::new(), at: 0, ended: false, channels, rate: output_rate, total }
+        Ahead {
+            resampler,
+            shared,
+            rx,
+            worker,
+            chunk: Vec::new(),
+            at: 0,
+            ended: false,
+            channels,
+            rate: output_rate,
+            total,
+        }
     }
 }
 
@@ -81,7 +92,9 @@ impl<S> Iterator for Ahead<S> {
     type Item = f32;
 
     fn next(&mut self) -> Option<f32> {
-        if self.ended { return None; }
+        if self.ended {
+            return None;
+        }
         loop {
             if let Some(&x) = self.chunk.get(self.at) {
                 self.at += 1;
@@ -218,10 +231,12 @@ mod tests {
     use std::sync::mpsc;
 
     fn stereo_ramp() -> rodio::buffer::SamplesBuffer<f32> {
-        let samples: Vec<_> = (0..4096).flat_map(|frame| {
-            let value = frame as f32 / 4096.0;
-            [value, -value]
-        }).collect();
+        let samples: Vec<_> = (0..4096)
+            .flat_map(|frame| {
+                let value = frame as f32 / 4096.0;
+                [value, -value]
+            })
+            .collect();
         rodio::buffer::SamplesBuffer::new(2, 44_100, samples)
     }
 

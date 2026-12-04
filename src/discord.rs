@@ -61,7 +61,9 @@ fn open_pipe(i: u32) -> Option<Pipe> {
 fn open_pipe(i: u32) -> Option<Pipe> {
     let dirs = ["XDG_RUNTIME_DIR", "TMPDIR"].into_iter().filter_map(std::env::var_os).map(std::path::PathBuf::from);
     dirs.chain([std::path::PathBuf::from("/tmp")])
-        .flat_map(|d| ["", "app/com.discordapp.Discord", "snap.discord"].map(|sub| d.join(sub).join(format!("discord-ipc-{i}"))))
+        .flat_map(|d| {
+            ["", "app/com.discordapp.Discord", "snap.discord"].map(|sub| d.join(sub).join(format!("discord-ipc-{i}")))
+        })
         .find_map(|p| Pipe::connect(p).ok())
 }
 
@@ -226,10 +228,7 @@ impl Discord {
     pub fn spawn(player: Player, cfg: DiscordCfg) -> Arc<Discord> {
         let d = Arc::new(Discord { cfg: Mutex::new(cfg), status: Mutex::new(String::new()) });
         let me = d.clone();
-        thread::Builder::new()
-            .name("discord".into())
-            .spawn(move || me.run(player))
-            .expect("discord thread");
+        thread::Builder::new().name("discord".into()).spawn(move || me.run(player)).expect("discord thread");
         d
     }
 

@@ -81,7 +81,8 @@ pub struct Now {
 /// Записать, что играет здесь: оригинал и следующий запуск продолжат с этого места.
 pub fn publish(token: &str, device_id: &str, now: &Now) -> Res<()> {
     let (mut ws, _) = connect(token, device_id)?;
-    let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let ts =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
     let version = json!({ "device_id": device_id, "version": ts, "timestamp_ms": ts });
     let radio = now.entity_type == "RADIO";
     let list: Vec<Value> = now
@@ -233,7 +234,9 @@ fn parse(state: &Value) -> Option<Playing> {
     let entries = queue.get("playable_list")?.as_array()?;
     let selected = usize::try_from(queue.get("current_playable_index")?.as_i64()?).ok()?;
     let is_track = |p: &Value| p.get("playable_type").and_then(Value::as_str) == Some("TRACK");
-    if !is_track(entries.get(selected)?) { return None; }
+    if !is_track(entries.get(selected)?) {
+        return None;
+    }
     let index = entries[..selected].iter().filter(|p| is_track(p)).count();
     let track_ids = entries.iter().filter(|p| is_track(p)).map(|p| str_at(p, "playable_id")).collect();
     let num = |v: &Value| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok()));
@@ -287,7 +290,13 @@ mod tests {
         };
         super::publish(&token, &device, &now).unwrap();
         let after = super::playing(&token, &device).unwrap();
-        println!("стало: {} {} трек {:?} на {} мс", after.entity_type, after.entity_id, after.track_id(), after.progress_ms);
+        println!(
+            "стало: {} {} трек {:?} на {} мс",
+            after.entity_type,
+            after.entity_id,
+            after.track_id(),
+            after.progress_ms
+        );
         assert_eq!(after.track_id(), Some(id.as_str()));
         assert_eq!(after.progress_ms, 30_000);
     }

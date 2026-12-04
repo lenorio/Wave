@@ -25,7 +25,10 @@ pub fn audio_identity() {
     set("PULSE_PROP_application.name", name);
     set("PULSE_PROP_application.icon_name", APP_ID);
     set("PULSE_PROP_media.role", "music");
-    set("PIPEWIRE_PROPS", &format!(r#"{{ application.name = "{name}" application.icon-name = {APP_ID} media.role = Music }}"#));
+    set(
+        "PIPEWIRE_PROPS",
+        &format!(r#"{{ application.name = "{name}" application.icon-name = {APP_ID} media.role = Music }}"#),
+    );
 }
 
 pub fn created(w: &slint::Window) -> bool {
@@ -229,8 +232,14 @@ pub fn set_autostart(on: bool) -> bool {
     }
     // Из AppImage current_exe указывает внутрь временного монтирования, а сам файл
     // рантайм AppImage кладёт в $APPIMAGE.
-    let Some(exe) = std::env::var_os("APPIMAGE").map(PathBuf::from).or_else(|| std::env::current_exe().ok()) else { return false };
-    let entry = format!("[Desktop Entry]\nType=Application\nName={}\nExec=\"{}\"\nIcon={APP_ID}\n", env!("APP_NAME"), exe.display());
+    let Some(exe) = std::env::var_os("APPIMAGE").map(PathBuf::from).or_else(|| std::env::current_exe().ok()) else {
+        return false;
+    };
+    let entry = format!(
+        "[Desktop Entry]\nType=Application\nName={}\nExec=\"{}\"\nIcon={APP_ID}\n",
+        env!("APP_NAME"),
+        exe.display()
+    );
     file.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(&file, entry).is_ok()
 }
 
@@ -334,10 +343,18 @@ mod freetype_colrv1 {
     }
 
     #[no_mangle]
-    unsafe extern "C" fn FT_Get_Color_Glyph_Paint(face: *mut c_void, glyph: c_uint, root: c_int, paint: *mut c_void) -> c_uchar {
+    unsafe extern "C" fn FT_Get_Color_Glyph_Paint(
+        face: *mut c_void,
+        glyph: c_uint,
+        root: c_int,
+        paint: *mut c_void,
+    ) -> c_uchar {
         static F: OnceLock<usize> = OnceLock::new();
         match system(&F, c"FT_Get_Color_Glyph_Paint") {
-            Some(f) => std::mem::transmute::<usize, unsafe extern "C" fn(*mut c_void, c_uint, c_int, *mut c_void) -> c_uchar>(f)(face, glyph, root, paint),
+            Some(f) => std::mem::transmute::<
+                usize,
+                unsafe extern "C" fn(*mut c_void, c_uint, c_int, *mut c_void) -> c_uchar,
+            >(f)(face, glyph, root, paint),
             None => 0,
         }
     }
@@ -346,7 +363,9 @@ mod freetype_colrv1 {
     unsafe extern "C" fn FT_Get_Color_Glyph_ClipBox(face: *mut c_void, glyph: c_uint, clip: *mut c_void) -> c_uchar {
         static F: OnceLock<usize> = OnceLock::new();
         match system(&F, c"FT_Get_Color_Glyph_ClipBox") {
-            Some(f) => std::mem::transmute::<usize, unsafe extern "C" fn(*mut c_void, c_uint, *mut c_void) -> c_uchar>(f)(face, glyph, clip),
+            Some(f) => std::mem::transmute::<usize, unsafe extern "C" fn(*mut c_void, c_uint, *mut c_void) -> c_uchar>(
+                f,
+            )(face, glyph, clip),
             None => 0,
         }
     }
@@ -355,7 +374,10 @@ mod freetype_colrv1 {
     unsafe extern "C" fn FT_Get_Paint(face: *mut c_void, opaque: OpaquePaint, paint: *mut c_void) -> c_uchar {
         static F: OnceLock<usize> = OnceLock::new();
         match system(&F, c"FT_Get_Paint") {
-            Some(f) => std::mem::transmute::<usize, unsafe extern "C" fn(*mut c_void, OpaquePaint, *mut c_void) -> c_uchar>(f)(face, opaque, paint),
+            Some(f) => std::mem::transmute::<
+                usize,
+                unsafe extern "C" fn(*mut c_void, OpaquePaint, *mut c_void) -> c_uchar,
+            >(f)(face, opaque, paint),
             None => 0,
         }
     }
@@ -364,16 +386,26 @@ mod freetype_colrv1 {
     unsafe extern "C" fn FT_Get_Paint_Layers(face: *mut c_void, iterator: *mut c_void, paint: *mut c_void) -> c_uchar {
         static F: OnceLock<usize> = OnceLock::new();
         match system(&F, c"FT_Get_Paint_Layers") {
-            Some(f) => std::mem::transmute::<usize, unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> c_uchar>(f)(face, iterator, paint),
+            Some(f) => std::mem::transmute::<
+                usize,
+                unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> c_uchar,
+            >(f)(face, iterator, paint),
             None => 0,
         }
     }
 
     #[no_mangle]
-    unsafe extern "C" fn FT_Get_Colorline_Stops(face: *mut c_void, stop: *mut c_void, iterator: *mut c_void) -> c_uchar {
+    unsafe extern "C" fn FT_Get_Colorline_Stops(
+        face: *mut c_void,
+        stop: *mut c_void,
+        iterator: *mut c_void,
+    ) -> c_uchar {
         static F: OnceLock<usize> = OnceLock::new();
         match system(&F, c"FT_Get_Colorline_Stops") {
-            Some(f) => std::mem::transmute::<usize, unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> c_uchar>(f)(face, stop, iterator),
+            Some(f) => std::mem::transmute::<
+                usize,
+                unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> c_uchar,
+            >(f)(face, stop, iterator),
             None => 0,
         }
     }
@@ -384,7 +416,10 @@ mod freetype_colrv1 {
     unsafe extern "C" fn FT_Get_Transform(face: *mut c_void, matrix: *mut [c_long; 4], delta: *mut [c_long; 2]) {
         static F: OnceLock<usize> = OnceLock::new();
         match system(&F, c"FT_Get_Transform") {
-            Some(f) => std::mem::transmute::<usize, unsafe extern "C" fn(*mut c_void, *mut [c_long; 4], *mut [c_long; 2])>(f)(face, matrix, delta),
+            Some(f) => std::mem::transmute::<
+                usize,
+                unsafe extern "C" fn(*mut c_void, *mut [c_long; 4], *mut [c_long; 2]),
+            >(f)(face, matrix, delta),
             None => {
                 if !matrix.is_null() {
                     *matrix = [0x10000, 0, 0, 0x10000];

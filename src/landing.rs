@@ -2,7 +2,9 @@
 //! Скелет (`/landing/skeleton/<id>`) задаёт порядок блоков и вкладки, каждый блок
 //! грузится отдельно по своему `source.uri`, как у официального приложения.
 
-use crate::api::{album_kind_word, hex_color, merged, parse_album, parse_artist, parse_playlist, parse_track, str_of, Track};
+use crate::api::{
+    album_kind_word, hex_color, merged, parse_album, parse_artist, parse_playlist, parse_track, str_of, Track,
+};
 use serde_json::Value;
 
 /// Блок скелета: что за блок и откуда брать данные.
@@ -129,7 +131,10 @@ pub fn parse_skeleton(v: &Value, tabs: Option<&Value>) -> Skeleton {
         sk.selected = d.get("selectedTabIndex").and_then(|i| i.as_u64()).unwrap_or(0) as usize;
         for t in d.get("tabs").and_then(|t| t.as_array()).into_iter().flatten() {
             let id = str_of(t, "id");
-            let extra = tabs.and_then(|x| x.get("tabs")).and_then(|x| x.as_array()).and_then(|a| a.iter().find(|x| str_of(x, "id") == id));
+            let extra = tabs
+                .and_then(|x| x.get("tabs"))
+                .and_then(|x| x.as_array())
+                .and_then(|a| a.iter().find(|x| str_of(x, "id") == id));
             sk.tabs.push(Tab {
                 title: str_of(t, "title"),
                 subtitle: extra.map(|e| str_of(e, "subtitle")).unwrap_or_default(),
@@ -149,7 +154,20 @@ fn uri(v: &Value, p: &str) -> Option<String> {
     v.pointer(p).and_then(|u| u.as_str()).filter(|u| !u.is_empty()).map(String::from)
 }
 
-pub(crate) const MONTHS: [&str; 12] = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+pub(crate) const MONTHS: [&str; 12] = [
+    "января",
+    "февраля",
+    "марта",
+    "апреля",
+    "мая",
+    "июня",
+    "июля",
+    "августа",
+    "сентября",
+    "октября",
+    "ноября",
+    "декабря",
+];
 const MONTHS_SHORT: [&str; 12] = ["янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
 const WEEKDAYS: [&str; 7] = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"];
 
@@ -235,7 +253,13 @@ fn item_card(it: &Value) -> Option<LCard> {
         }
         "artist_item" => {
             let a = parse_artist(d.get("artist")?)?;
-            Some(LCard { title: a.name, covers: a.cover.into_iter().collect(), round: true, target: format!("artist:{}", a.id), ..Default::default() })
+            Some(LCard {
+                title: a.name,
+                covers: a.cover.into_iter().collect(),
+                round: true,
+                target: format!("artist:{}", a.id),
+                ..Default::default()
+            })
         }
         "mix_card_item" | "mixes_grid_item" | "mix_item" => Some(LCard {
             title: str_of(d, "title"),
@@ -281,7 +305,11 @@ fn concert_card(c: &Value) -> Option<LCard> {
     let rating = str_of(c, "contentRating");
     Some(LCard {
         title: str_of(c, "concertTitle"),
-        subtitle: [String::from("Концерт"), rating].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" • "),
+        subtitle: [String::from("Концерт"), rating]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" • "),
         sub2: str_of(c, "city"),
         covers: uri(c, "/cover/uri").into_iter().collect(),
         date: concert_date(&str_of(c, "datetime")),
@@ -304,7 +332,11 @@ fn release_lcard(r: &Value) -> Option<LCard> {
     Some(LCard {
         title: a.title.clone(),
         subtitle: names.join(", "),
-        sub2: [album_kind_word(kind).to_lowercase(), date].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" • "),
+        sub2: [album_kind_word(kind).to_lowercase(), date]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" • "),
         covers: [uri(r, "/cover/uri"), a.cover.clone()].into_iter().flatten().collect(),
         explicit: al.get("contentWarning").and_then(|c| c.as_str()) == Some("explicit"),
         bg: hex_color(al.pointer("/cover/color")).or_else(|| hex_color(r.pointer("/cover/color"))),
@@ -328,7 +360,9 @@ fn vibe_card(it: &Value) -> Option<LCard> {
 }
 
 fn tracks_of(v: &Value) -> Vec<Track> {
-    v.as_array().map(|a| a.iter().filter_map(|t| parse_track(t.get("track").unwrap_or(t))).collect()).unwrap_or_default()
+    v.as_array()
+        .map(|a| a.iter().filter_map(|t| parse_track(t.get("track").unwrap_or(t))).collect())
+        .unwrap_or_default()
 }
 
 fn trend(p: &str) -> i32 {
@@ -348,7 +382,13 @@ pub fn parse_block(kind: &str, v: &Value) -> LBlock {
             if let Some(f) = v.get("favorites") {
                 let count = f.get("count").and_then(|c| c.as_u64()).unwrap_or(0);
                 let mut covers: Vec<String> = uri(f, "/cover/uri").into_iter().collect();
-                covers.extend(f.get("trackCovers").and_then(|c| c.as_array()).into_iter().flatten().filter_map(|c| uri(c, "/uri")));
+                covers.extend(
+                    f.get("trackCovers")
+                        .and_then(|c| c.as_array())
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|c| uri(c, "/uri")),
+                );
                 b.cards.push(LCard {
                     title: str_of(f, "title"),
                     subtitle: crate::net::tracks_word(count),
@@ -358,16 +398,40 @@ pub fn parse_block(kind: &str, v: &Value) -> LBlock {
                 });
             }
             if let Some(h) = v.get("history") {
-                let sub: Vec<String> =
-                    h.get("subtitleElements").and_then(|s| s.as_array()).into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect();
+                let sub: Vec<String> = h
+                    .get("subtitleElements")
+                    .and_then(|s| s.as_array())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect();
                 let mut covers = vec![String::new()];
-                covers.extend(h.get("trackCovers").and_then(|c| c.as_array()).into_iter().flatten().filter_map(|c| uri(c, "/uri")));
-                b.cards.push(LCard { title: str_of(h, "title"), subtitle: sub.join(", "), covers, target: "history".into(), ..Default::default() });
+                covers.extend(
+                    h.get("trackCovers")
+                        .and_then(|c| c.as_array())
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|c| uri(c, "/uri")),
+                );
+                b.cards.push(LCard {
+                    title: str_of(h, "title"),
+                    subtitle: sub.join(", "),
+                    covers,
+                    target: "history".into(),
+                    ..Default::default()
+                });
             }
         }
         "ALBUM_PROMO" | "SIMPLE_ALBUM_PROMO" => {
             for it in items("albumBanners") {
-                let Some(mut c) = it.get("album").and_then(|a| merged(&it, "album").or(Some(a.clone()))).as_ref().and_then(album_lcard) else { continue };
+                let Some(mut c) = it
+                    .get("album")
+                    .and_then(|a| merged(&it, "album").or(Some(a.clone())))
+                    .as_ref()
+                    .and_then(album_lcard)
+                else {
+                    continue;
+                };
                 // [обложка альбома, фото исполнителя]
                 c.covers = vec![
                     uri(&it, "/album/cover/uri").or_else(|| uri(&it, "/album/coverUri")).unwrap_or_default(),
@@ -393,13 +457,16 @@ pub fn parse_block(kind: &str, v: &Value) -> LBlock {
         }
         "SETS_BY_WAVES" | "WAVES" => {
             for t in items("waves") {
-                let cards = t.get("items").and_then(|i| i.as_array()).into_iter().flatten().filter_map(vibe_card).collect();
+                let cards =
+                    t.get("items").and_then(|i| i.as_array()).into_iter().flatten().filter_map(vibe_card).collect();
                 b.tabs.push((str_of(&t, "title"), None, cards));
             }
         }
         // Волны жанров и волна тега: те же кнопки вайбов, но одним списком, без вкладок.
         "EDITORIAL_WAVES" | "META_TAG_WAVE" => b.cards = items("items").iter().filter_map(vibe_card).collect(),
-        "NEW_RELEASES" | "EDITORIAL_NEW_RELEASES" => b.cards = items("newReleases").iter().filter_map(release_lcard).collect(),
+        "NEW_RELEASES" | "EDITORIAL_NEW_RELEASES" => {
+            b.cards = items("newReleases").iter().filter_map(release_lcard).collect()
+        }
         "IN_STYLE" => {
             for t in items("inStyleTabs") {
                 let cards = t
@@ -493,7 +560,10 @@ pub fn parse_block(kind: &str, v: &Value) -> LBlock {
                     subtitle: format!("{} минут", left.div_ceil(60)),
                     covers: al.and_then(|a| uri(a, "/cover/uri")).into_iter().collect(),
                     bg: al.and_then(|a| hex_color(a.pointer("/cover/derivedColors/average"))),
-                    target: al.and_then(|a| a.get("id")).map(|id| format!("album:{}", id.to_string().trim_matches('"'))).unwrap_or_default(),
+                    target: al
+                        .and_then(|a| a.get("id"))
+                        .map(|id| format!("album:{}", id.to_string().trim_matches('"')))
+                        .unwrap_or_default(),
                     extra: "last".into(),
                     ..Default::default()
                 });
@@ -502,7 +572,13 @@ pub fn parse_block(kind: &str, v: &Value) -> LBlock {
                 let Some(x) = v.get(key) else { continue };
                 b.cards.push(LCard {
                     title: str_of(x, "title").split_whitespace().collect::<Vec<_>>().join(" "),
-                    covers: x.get("covers").and_then(|c| c.as_array()).into_iter().flatten().filter_map(|c| uri(c, "/uri")).collect(),
+                    covers: x
+                        .get("covers")
+                        .and_then(|c| c.as_array())
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|c| uri(c, "/uri"))
+                        .collect(),
                     bg: Some(bg),
                     target: x.pointer("/action/weblink").and_then(|w| w.as_str()).map(web_target).unwrap_or_default(),
                     ..Default::default()
@@ -520,18 +596,19 @@ pub fn parse_block(kind: &str, v: &Value) -> LBlock {
 
 /// Ссылка из блока: внутренняя страница приложения или веб-страница.
 pub fn web_target(link: &str) -> String {
-    let q = |name: &str| {
-        link.split(['?', '&'])
-            .find_map(|p| p.strip_prefix(&format!("{name}=")))
-            .map(|v| v.to_string())
-    };
+    let q =
+        |name: &str| link.split(['?', '&']).find_map(|p| p.strip_prefix(&format!("{name}="))).map(|v| v.to_string());
     if link.starts_with("/album") {
-        if let Some(id) = q("albumId").or_else(|| link.strip_prefix("/album/").map(|r| r.split(['/', '?']).next().unwrap_or("").to_string())) {
+        if let Some(id) = q("albumId")
+            .or_else(|| link.strip_prefix("/album/").map(|r| r.split(['/', '?']).next().unwrap_or("").to_string()))
+        {
             return format!("album:{id}");
         }
     }
     if link.starts_with("/artist") {
-        if let Some(id) = q("artistId").or_else(|| link.strip_prefix("/artist/").map(|r| r.split(['/', '?']).next().unwrap_or("").to_string())) {
+        if let Some(id) = q("artistId")
+            .or_else(|| link.strip_prefix("/artist/").map(|r| r.split(['/', '?']).next().unwrap_or("").to_string()))
+        {
             return format!("artist:{id}");
         }
     }
@@ -541,7 +618,11 @@ pub fn web_target(link: &str) -> String {
         "/non-music/bookshelf" => return "shelf".into(),
         "/non-music/bookshelf/new-episodes" => return "new-episodes".into(),
         path => {
-            if let Some(id) = path.strip_prefix("/non-music/category/").and_then(|r| r.strip_suffix("/albums")).filter(|id| !id.is_empty() && !id.contains('/')) {
+            if let Some(id) = path
+                .strip_prefix("/non-music/category/")
+                .and_then(|r| r.strip_suffix("/albums"))
+                .filter(|id| !id.is_empty() && !id.contains('/'))
+            {
                 return format!("nm-category:{id}");
             }
         }
@@ -552,7 +633,9 @@ pub fn web_target(link: &str) -> String {
     // Подборка (`/tag/autumn`) и лендинг по скелету (`/landing/music_genres`): маршруты
     // `/tag/[tagId]` и `/landing/[skeleton]` оригинала.
     for (prefix, kind) in [("/tag/", "tag"), ("/landing/", "landing")] {
-        if let Some(id) = link.strip_prefix(prefix).map(|r| r.split(['/', '?', '#']).next().unwrap_or("")).filter(|id| !id.is_empty()) {
+        if let Some(id) =
+            link.strip_prefix(prefix).map(|r| r.split(['/', '?', '#']).next().unwrap_or("")).filter(|id| !id.is_empty())
+        {
             return format!("{kind}:{id}");
         }
     }
@@ -630,11 +713,23 @@ mod tests {
                 {"type": "mix_card_item", "data": {"title": "Жанры", "action": {"weblink": "/landing/music_genres"}}},
             ]}),
         );
-        assert_eq!(mixes.cards.iter().map(|c| c.target.as_str()).collect::<Vec<_>>(), ["tag:autumn", "landing:music_genres"]);
-        let list = parse_block("ITEM_LIST", &serde_json::json!({"items": [{"type": "menu_item", "data": {"title": "Джаз", "viewAllAction": {"weblink": "/landing/tag_jazz"}}}]}));
+        assert_eq!(
+            mixes.cards.iter().map(|c| c.target.as_str()).collect::<Vec<_>>(),
+            ["tag:autumn", "landing:music_genres"]
+        );
+        let list = parse_block(
+            "ITEM_LIST",
+            &serde_json::json!({"items": [{"type": "menu_item", "data": {"title": "Джаз", "viewAllAction": {"weblink": "/landing/tag_jazz"}}}]}),
+        );
         assert_eq!((list.cards[0].title.as_str(), list.cards[0].target.as_str()), ("Джаз", "landing:tag_jazz"));
-        let waves = parse_block("EDITORIAL_WAVES", &serde_json::json!({"items": [{"stationId": "micro-genre:psybient", "title": "Псайбиент", "header": "Моя волна по жанру"}]}));
-        assert_eq!((waves.cards[0].extra.as_str(), waves.cards[0].target.as_str()), ("Моя волна по жанру", "station:micro-genre:psybient"));
+        let waves = parse_block(
+            "EDITORIAL_WAVES",
+            &serde_json::json!({"items": [{"stationId": "micro-genre:psybient", "title": "Псайбиент", "header": "Моя волна по жанру"}]}),
+        );
+        assert_eq!(
+            (waves.cards[0].extra.as_str(), waves.cards[0].target.as_str()),
+            ("Моя волна по жанру", "station:micro-genre:psybient")
+        );
         let sk = parse_skeleton(
             &serde_json::json!({"title": "Зимнее", "blocks": [{"type": "TABS", "data": {"tabs": [{"title": "Зимнее", "blocks": [
                 {"id": "o", "type": "OVERVIEW", "data": {"title": "Зимнее", "message": "Текст", "visibleLines": 3}},

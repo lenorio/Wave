@@ -34,7 +34,11 @@ impl Recent {
     pub fn touch(&mut self, row: usize) -> Option<usize> {
         self.0.retain(|&r| r != row);
         self.0.push_back(row);
-        if self.0.len() > RECENT { self.0.pop_front() } else { None }
+        if self.0.len() > RECENT {
+            self.0.pop_front()
+        } else {
+            None
+        }
     }
 }
 
@@ -54,7 +58,13 @@ impl<T> Drop for Asked<T> {
 
 impl<T: Clone + 'static> CoverModel<T> {
     pub fn new(images: &Images, rows: Vec<(T, Vec<Cover<T>>)>) -> Rc<CoverModel<T>> {
-        Rc::new_cyclic(|this| CoverModel { rows, images: images.clone(), asked: Default::default(), notify: Default::default(), this: this.clone() })
+        Rc::new_cyclic(|this| CoverModel {
+            rows,
+            images: images.clone(),
+            asked: Default::default(),
+            notify: Default::default(),
+            this: this.clone(),
+        })
     }
 
     fn ask(&self, at: (usize, usize), cover: &Cover<T>) -> Option<Image> {

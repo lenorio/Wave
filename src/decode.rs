@@ -76,7 +76,8 @@ impl Decoded {
             .map_err(|e| format!("формат: {e}"))?;
         seekable.store(true, Ordering::Relaxed);
         let format = probed.format;
-        let track = format.tracks().iter().find(|t| t.codec_params.codec != CODEC_TYPE_NULL).ok_or("нет звуковой дорожки")?;
+        let track =
+            format.tracks().iter().find(|t| t.codec_params.codec != CODEC_TYPE_NULL).ok_or("нет звуковой дорожки")?;
         let total = track.codec_params.time_base.zip(track.codec_params.n_frames).map(|(base, n)| {
             let t = base.calc_time(n);
             Duration::from_secs(t.seconds) + Duration::from_secs_f64(t.frac)

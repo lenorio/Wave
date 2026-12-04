@@ -85,7 +85,10 @@ pub fn token_allowed(url: &reqwest::Url) -> bool {
 /// ShellExecute запускают программы, поэтому всё остальное отбрасывается.
 pub fn browser_url(url: &str) -> Option<String> {
     let u = reqwest::Url::parse(url.trim()).ok()?;
-    let ok = u.scheme() == "https" && u.host_str().is_some_and(|h| !h.is_empty()) && u.username().is_empty() && u.password().is_none();
+    let ok = u.scheme() == "https"
+        && u.host_str().is_some_and(|h| !h.is_empty())
+        && u.username().is_empty()
+        && u.password().is_none();
     ok.then(|| u.to_string())
 }
 

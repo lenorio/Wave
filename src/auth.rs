@@ -38,7 +38,11 @@ fn client() -> reqwest::blocking::Client {
 }
 
 fn post(form: &[(&str, &str)], path: &str) -> Result<Value, String> {
-    let resp = client().post(format!("{OAUTH_BASE}{path}")).form(form).send().map_err(|e| format!("сеть: {}", crate::config::chain(&e)))?;
+    let resp = client()
+        .post(format!("{OAUTH_BASE}{path}"))
+        .form(form)
+        .send()
+        .map_err(|e| format!("сеть: {}", crate::config::chain(&e)))?;
     let text = resp.text().map_err(|e| format!("сеть: {}", crate::config::chain(&e)))?;
     serde_json::from_str(&text).map_err(|_| format!("ответ OAuth: {}", text.chars().take(200).collect::<String>()))
 }
@@ -52,7 +56,12 @@ pub fn device_id() -> String {
             return id;
         }
     }
-    let seed = format!("{:?}{}{}", std::time::SystemTime::now(), std::process::id(), crate::sys::hostname().unwrap_or_default());
+    let seed = format!(
+        "{:?}{}{}",
+        std::time::SystemTime::now(),
+        std::process::id(),
+        crate::sys::hostname().unwrap_or_default()
+    );
     let id: String = {
         use md5::{Digest, Md5};
         Md5::digest(seed.as_bytes()).iter().map(|x| format!("{x:02x}")).collect()
@@ -111,9 +120,7 @@ pub fn poll(device_code: &str) -> Poll {
     }
     match v.get("error").and_then(|e| e.as_str()) {
         Some("authorization_pending") | Some("slow_down") => Poll::Pending,
-        _ => Poll::Failed(
-            v.get("error_description").and_then(|e| e.as_str()).unwrap_or("вход не удался").to_string(),
-        ),
+        _ => Poll::Failed(v.get("error_description").and_then(|e| e.as_str()).unwrap_or("вход не удался").to_string()),
     }
 }
 
@@ -141,5 +148,7 @@ pub fn refresh(refresh_token: &str) -> Result<Token, String> {
         ],
         "/token",
     )?;
-    token_from(&v).ok_or_else(|| v.get("error_description").and_then(|e| e.as_str()).unwrap_or("не удалось продлить вход").to_string())
+    token_from(&v).ok_or_else(|| {
+        v.get("error_description").and_then(|e| e.as_str()).unwrap_or("не удалось продлить вход").to_string()
+    })
 }

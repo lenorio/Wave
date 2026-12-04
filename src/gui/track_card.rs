@@ -8,9 +8,9 @@ thread_local! {
     static TC: RefCell<(Option<Track>, Vec<Track>)> = const { RefCell::new((None, Vec::new())) };
 }
 
-impl Ctx {
+impl AppContext {
     pub(super) fn open_track_card(self: &Rc<Self>, t: Track) {
-        let Some(net) = self.st.borrow().net.clone() else { return };
+        let Some(net) = self.state.borrow().net.clone() else { return };
         let ui = self.ui();
         let app = ui.global::<App>();
         let title = if t.version.is_empty() { t.title.clone() } else { format!("{} {}", t.title, t.version) };
@@ -23,7 +23,9 @@ impl Ctx {
         app.set_track_card_album_cover(Image::default());
         // Альбом открытой страницы знает число треков; иначе только название.
         let album = self.list().and_then(|d| match &*d {
-            Data::List(l) => l.album.clone().filter(|a| Some(&a.id) == t.album_id.as_ref()).map(|a| (a, l.tracks.len())),
+            Data::List(l) => {
+                l.album.clone().filter(|a| Some(&a.id) == t.album_id.as_ref()).map(|a| (a, l.tracks.len()))
+            }
             _ => None,
         });
         let sub = album.as_ref().map(|(_, n)| tracks_word(*n as u64)).unwrap_or_default();
@@ -51,7 +53,7 @@ impl Ctx {
                 (lyrics.and_then(|h| h.join().ok()).and_then(Result::ok), similar.unwrap_or_default())
             });
             let _ = slint::invoke_from_event_loop(move || {
-                with_ctx(|c| {
+                with_context(|c| {
                     if !TC.with(|tc| tc.borrow().0.as_ref().is_some_and(|x| x.id == t.id)) {
                         return;
                     }
@@ -60,7 +62,12 @@ impl Ctx {
                     let app = ui.global::<App>();
                     if let Some(l) = lyrics {
                         let lines: Vec<SharedString> = if l.text.is_empty() {
-                            l.synced.iter().map(|s| s.text.as_str()).filter(|s| !s.is_empty()).map(SharedString::from).collect()
+                            l.synced
+                                .iter()
+                                .map(|s| s.text.as_str())
+                                .filter(|s| !s.is_empty())
+                                .map(SharedString::from)
+                                .collect()
                         } else {
                             l.text.iter().map(|s| SharedString::from(s.as_str())).collect()
                         };

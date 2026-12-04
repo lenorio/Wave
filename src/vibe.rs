@@ -131,7 +131,8 @@ struct Rng {
 
 impl Rng {
     fn new() -> Rng {
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
+        let nanos =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
         Rng { state: nanos | 1, fixed: None }
     }
 
@@ -245,7 +246,11 @@ impl Palette {
     /// Цвета по основному цвету трека: чем меньше круг, тем он ярче и насыщеннее.
     pub fn from_rgb(c: [u8; 3]) -> Palette {
         let (h, s, l) = rgb_to_hsl(c);
-        let hsl = |ds: f64, dl: f64| Hsl { h: h.clamp(0.0, 360.0), s: ((s + ds) / 100.0).clamp(0.0, 1.0), l: ((l + dl) / 100.0).clamp(0.0, 1.0) };
+        let hsl = |ds: f64, dl: f64| Hsl {
+            h: h.clamp(0.0, 360.0),
+            s: ((s + ds) / 100.0).clamp(0.0, 1.0),
+            l: ((l + dl) / 100.0).clamp(0.0, 1.0),
+        };
         Palette { top: hsl(15.0, 10.0), middle: hsl(15.0, 5.0), bottom: hsl(0.0, 0.0) }
     }
 }
@@ -289,7 +294,11 @@ impl Colors {
         let wrap = |t: f64, e: f64| if (280.0..360.0).contains(&e) { t % 360.0 } else { t };
         let e = shifted(10.0);
         let i = wrap(e + rng.range(30.0, 40.0), e);
-        Colors { top: [Tint::new(50.0), Tint::new(50.0)], middle: [Tint::new(300.0), Tint::new(320.0)], bottom: [Tint::new(e), Tint::new(i)] }
+        Colors {
+            top: [Tint::new(50.0), Tint::new(50.0)],
+            middle: [Tint::new(300.0), Tint::new(320.0)],
+            bottom: [Tint::new(e), Tint::new(i)],
+        }
     }
 
     fn tints(&mut self) -> impl Iterator<Item = &mut Tween> {
@@ -312,7 +321,14 @@ impl Colors {
 
     /// Порядок `vColor`: начала нижнего, среднего и верхнего круга, затем их концы.
     fn value(&self) -> [[f32; 3]; 6] {
-        [self.bottom[0].value(), self.middle[0].value(), self.top[0].value(), self.bottom[1].value(), self.middle[1].value(), self.top[1].value()]
+        [
+            self.bottom[0].value(),
+            self.middle[0].value(),
+            self.top[0].value(),
+            self.bottom[1].value(),
+            self.middle[1].value(),
+            self.top[1].value(),
+        ]
     }
 }
 
@@ -366,7 +382,9 @@ impl State {
     /// Лайк: круги вспыхивают по очереди и гаснут через 0,85–1,05 секунды.
     fn like(&mut self, now: f64) {
         self.react[0].update(0.7);
-        for (ms, circle, value) in [(100.0, 1, 0.7), (150.0, 2, 0.7), (850.0, 0, 0.0), (950.0, 1, 0.0), (1050.0, 2, 0.0)] {
+        for (ms, circle, value) in
+            [(100.0, 1, 0.7), (150.0, 2, 0.7), (850.0, 0, 0.0), (950.0, 1, 0.0), (1050.0, 2, 0.0)]
+        {
             self.timers.push((now + ms, circle, value));
         }
     }
@@ -401,11 +419,21 @@ impl State {
 
     /// Все переходы пришли к цели, звук и вспышки погасли: дальше меняется только время.
     fn resting(&mut self) -> bool {
-        self.energy.done() && self.audio_ratio.done() && self.react.iter().all(Tween::done) && self.colors.done() && self.timers.is_empty() && self.audio == [0.0; 3]
+        self.energy.done()
+            && self.audio_ratio.done()
+            && self.react.iter().all(Tween::done)
+            && self.colors.done()
+            && self.timers.is_empty()
+            && self.audio == [0.0; 3]
     }
 
     fn uniforms(&self) -> Uniforms {
-        Uniforms { time: self.time as f32, colors: self.colors.value(), audio: self.audio.map(|v| v as f32), react: self.react.map(|t| t.cur as f32) }
+        Uniforms {
+            time: self.time as f32,
+            colors: self.colors.value(),
+            audio: self.audio.map(|v| v as f32),
+            react: self.react.map(|t| t.cur as f32),
+        }
     }
 }
 
@@ -721,7 +749,11 @@ impl Renderer {
                 shift: [ROTATION[i][0] * c - ROTATION[i][1] * s, ROTATION[i][0] * s + ROTATION[i][1] * c],
                 sin_t: (time + offset).sin(),
                 c1: u.colors[i],
-                dc: [u.colors[i + 3][0] - u.colors[i][0], u.colors[i + 3][1] - u.colors[i][1], u.colors[i + 3][2] - u.colors[i][2]],
+                dc: [
+                    u.colors[i + 3][0] - u.colors[i][0],
+                    u.colors[i + 3][1] - u.colors[i][1],
+                    u.colors[i + 3][2] - u.colors[i][2],
+                ],
             };
         }
         let circles = circles.min(3);
@@ -1161,7 +1193,8 @@ mod tests {
             // Холст на экране: 650 → 1950 (окно 1900 px в ширину при масштабе 100%).
             let to = SIZE * 3;
             let (a, b) = (upscale(&over_page(&full), SIZE, to), upscale(&over_page(&half), RES, to));
-            let diffs: Vec<f32> = a.iter().zip(&b).flat_map(|(p, q)| (0..3).map(move |c| (p[c] - q[c]).abs())).collect();
+            let diffs: Vec<f32> =
+                a.iter().zip(&b).flat_map(|(p, q)| (0..3).map(move |c| (p[c] - q[c]).abs())).collect();
             let mean = diffs.iter().sum::<f32>() / diffs.len() as f32;
             let mut sorted = diffs;
             sorted.sort_by(f32::total_cmp);
