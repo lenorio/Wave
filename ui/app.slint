@@ -1,0 +1,1488 @@
+import { CheckBox, ComboBox, LineEdit, ListView, ScrollView, Slider, Palette } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Icons } from "widgets.slint";
+import { T, App, Page, TrackItem, PinItem, CardItem, TopArtistItem, WheelEntry, WaveOption, WaveSettingGroup, ChartRow, LyricLine, MenuEntry, InfoLine, PlaylistCardAction, PlaylistCardState } from "state.slint";
+
+export { Theme, Icons, App, T, Page, TrackItem, PinItem, CardItem, TopArtistItem, WheelEntry, WaveOption, WaveSettingGroup, ChartRow, LyricLine, MenuEntry, InfoLine, PlaylistCardAction, PlaylistCardState }
+
+global Colors {
+    out property <color> bg: #15191b;
+    out property <color> surface: #1d2326;
+    out property <color> raised: #283235;
+    out property <color> hover: #344245;
+    out property <color> ink: #eef4f1;
+    out property <color> quiet: #acbbba;
+    out property <color> line: #344043;
+    out property <color> accent: #8de8cb;
+    out property <color> dark-ink: #122a22;
+}
+
+component Label inherits Text {
+    color: Colors.ink;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+component Action inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <length> icon-size: 14px;
+    in property <length> button-side: 38px;
+    in property <length> label-limit: 100000px;
+    in property <bool> icon-only;
+    in property <bool> strong;
+    in property <bool> selected;
+    in property <bool> enabled: true;
+    out property <bool> hovered: mouse.has-hover;
+    callback activated;
+    min-width: icon-only ? button-side : max(38px, min(caption.preferred-width, label-limit) + (icon.width > 0 ? icon-size + 30px : 24px));
+    max-width: icon-only ? button-side : 100000px;
+    horizontal-stretch: 0;
+    min-height: button-side;
+    preferred-height: self.min-height;
+    max-height: button-side;
+    border-radius: 8px;
+    border-width: focus.has-focus ? 2px : 0px;
+    border-color: strong ? Colors.ink : Colors.accent;
+    opacity: enabled ? 1 : 0.42;
+    background: strong ? (mouse.has-hover ? #b5f6e2 : Colors.accent)
+        : selected || mouse.has-hover ? Colors.hover : Colors.raised;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { if enabled { root.activated(); } }
+
+    HorizontalLayout {
+        x: 0; y: 0; width: root.width; height: root.height;
+        alignment: center;
+        spacing: root.icon-only ? 0px : 8px;
+        if root.icon.width > 0: VerticalLayout {
+            width: root.icon-size;
+            alignment: center;
+            Image {
+                width: root.icon-size; height: root.icon-size; source: root.icon;
+                colorize: root.strong ? Colors.dark-ink : root.selected ? Colors.accent : Colors.ink;
+            }
+        }
+        caption := Label {
+            visible: !root.icon-only;
+            text: root.icon-only ? "" : root.label;
+            color: strong ? Colors.dark-ink : selected ? Colors.accent : Colors.ink;
+            font-size: 13px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            max-width: root.label-limit;
+        }
+    }
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return {
+                root.activated();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    mouse := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { focus.focus(); root.activated(); }
+    }
+}
+
+component RailAction inherits Action {
+    icon-only: true;
+    icon-size: 19px;
+    button-side: 44px;
+    background: self.selected ? #254640 : self.hovered ? Colors.raised : transparent;
+}
+
+component VibeArtwork inherits Image {
+    in property <WheelEntry> item;
+    property <image> vibe-icon:
+        item.name == "Вечериниться" ? @image-url("vibe-icons/01.svg") :
+        item.name == "Назад к привычному" ? @image-url("vibe-icons/02.svg") :
+        item.name == "Сон зовёт" ? @image-url("vibe-icons/03.svg") :
+        item.name == "Тут русский рэп" ? @image-url("vibe-icons/04.svg") :
+        item.name == "Тренироваться в ритме" ? @image-url("vibe-icons/05.svg") :
+        item.name == "Сбегаю от грустных мыслей в сон" ? @image-url("vibe-icons/06.svg") :
+        (item.name == "Встряхнуть Мою волну" || item.name == "Встряхнуть Мою волну") ? @image-url("vibe-icons/07.svg") :
+        item.name == "Прожить эту грусть" ? @image-url("vibe-icons/08.svg") :
+        item.name == "Музыка эпохи барокко без слов" ? @image-url("vibe-icons/09.svg") :
+        item.name == "Радостно на душе" ? @image-url("vibe-icons/10.svg") :
+        item.name == "Сохранять спокойствие" ? @image-url("vibe-icons/11.svg") :
+        item.name == "Пауэр-поп" ? @image-url("vibe-icons/12.svg") :
+        item.name == "Добавить энергии" ? @image-url("vibe-icons/13.svg") :
+        item.name == "Самба, и ноги сами" ? @image-url("vibe-icons/14.svg") :
+        item.name == "Блюз Восточного Побережья" ? @image-url("vibe-icons/15.svg") :
+        item.name == "Поднимаю настроение спортом" ? @image-url("vibe-icons/16.svg") :
+        @image-url("");
+    source: vibe-icon.width > 0 ? vibe-icon : item.cover.width > 0 ? item.cover : item.control-accent ? @image-url("fontawesome/shuffle.svg") : @image-url("fontawesome/wave-square.svg");
+    colorize: vibe-icon.width > 0 || item.cover.width == 0 ? Colors.accent : transparent;
+    image-fit: contain;
+}
+
+
+
+component Cover inherits Rectangle {
+    in property <image> artwork;
+    in property <bool> show-art: true;
+    in property <bool> hero;
+    background: hero ? @linear-gradient(145deg, #193735, #294c47 72%, #3b6253) : Colors.raised;
+    border-radius: hero ? 16px : 6px;
+    clip: true;
+    if !root.show-art || root.artwork.width == 0: Image {
+        source: @image-url("fontawesome/wave-square.svg");
+        width: min(parent.width * 0.58, 112px);
+        height: self.width;
+        colorize: #8de8cb;
+        opacity: 0.8;
+    }
+    if root.show-art && root.artwork.width > 0: Image {
+        width: 100%; height: 100%; image-fit: cover; source: root.artwork;
+    }
+}
+
+component CardBlock inherits VerticalLayout {
+    in property <string> heading;
+    in property <string> block;
+    in property <[CardItem]> items;
+    in property <int> columns: 4;
+    spacing: 8px;
+
+    if root.heading != "": Label { text: root.heading; font-size: 19px; font-weight: 700; }
+    for row[r] in ceil(root.items.length / root.columns): HorizontalLayout {
+        spacing: 8px;
+        for column[c] in root.columns: Rectangle {
+            property <int> index: r * root.columns + c;
+            horizontal-stretch: 1;
+            height: 64px;
+            if self.index < root.items.length: Rectangle {
+                property <CardItem> item: root.items[parent.index];
+                property <int> index: parent.index;
+                background: mouse.has-hover ? Colors.hover : Colors.surface;
+                border-radius: 8px;
+                accessible-role: button;
+                accessible-label: self.item.title;
+                accessible-action-default => { App.open-card(root.block, self.index); }
+                HorizontalLayout {
+                    padding: 8px; spacing: 8px;
+                    Cover { width: 42px; height: 42px; artwork: item.cover; }
+                    VerticalLayout {
+                        horizontal-stretch: 1; alignment: center; spacing: 3px;
+                        Label { text: item.title; font-size: 13px; font-weight: 600; }
+                        if item.subtitle != "": Label { text: item.subtitle; font-size: 11px; color: Colors.quiet; }
+                    }
+                }
+                mouse := TouchArea { mouse-cursor: pointer; clicked => { App.open-card(root.block, index); } }
+            }
+        }
+    }
+}
+
+component SongRow inherits Rectangle {
+    in property <TrackItem> song;
+    in property <bool> current;
+    in property <bool> can-like: true;
+    property <bool> liked: App.track-liked(song.id, App.likes-revision);
+    callback play;
+    callback favorite;
+    callback remove;
+    callback menu;
+    in property <bool> can-remove;
+    callback download;
+    in property <bool> can-download: true;
+    height: 54px;
+    border-radius: 8px;
+    background: current ? Colors.raised : row-hover.has-hover ? Colors.surface : transparent;
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        padding-top: 7px;
+        padding-bottom: 7px;
+        spacing: 9px;
+        Rectangle {
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                spacing: 9px;
+                Cover { width: 38px; height: 38px; artwork: song.cover; }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+                    Label { text: song.title; font-size: 14px; font-weight: 600; color: current ? Colors.accent : Colors.ink; }
+                    Label { text: song.artists; font-size: 12px; color: Colors.quiet; }
+                }
+            }
+            row-hover := TouchArea {
+                mouse-cursor: root.song.available ? MouseCursor.pointer : MouseCursor.default;
+                clicked => { if root.song.available { root.play(); } }
+                pointer-event(event) => {
+                    if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                        root.menu();
+                    }
+                }
+            }
+        }
+        Label { text: song.duration; width: 42px; horizontal-alignment: right; color: Colors.quiet; font-size: 12px; }
+        Action { label: "Играть"; icon: @image-url("fontawesome/play.svg"); icon-only: true; enabled: song.available; activated => { root.play(); } }
+
+        if can-like: Action {
+            label: liked ? "Лайк ✓" : "Лайк";
+            icon: liked ? @image-url("player-icons/liked.svg") : @image-url("player-icons/not_liked.svg"); icon-size: 22px;
+            icon-only: true; selected: liked; activated => { root.favorite(); }
+        }
+        if can-remove: Action {
+            label: "Убрать из очереди"; icon: @image-url("player-icons/delete.svg"); icon-size: 20px; icon-only: true;
+            activated => { root.remove(); }
+        }
+        if can-download: Action {
+            label: "Скачать"; icon: @image-url("fontawesome/download.svg"); icon-only: true;
+            enabled: song.available && !App.lite-downloading; activated => { root.download(); }
+        }
+        Action {
+            label: "Действия с треком"; icon: @image-url("fontawesome/ellipsis.svg"); icon-only: true;
+            activated => { root.menu(); }
+        }
+    }
+}
+
+component TrackProgress {
+    horizontal-stretch: 1;
+    property <bool> ready: App.has-track && !App.loading && App.duration > 0;
+    property <bool> dragging;
+    property <int> track-generation: App.track-generation;
+    property <float> drag-position;
+    out property <float> shown-position: dragging ? drag-position : App.position;
+    property <length> inset: 9px;
+    property <length> travel: max(1px, root.width - 2 * inset);
+    property <length> progress: travel * max(0, min(1, shown-position / max(0.001, App.duration)));
+
+    changed track-generation => { root.dragging = false; }
+    changed ready => { if !root.ready { root.dragging = false; } }
+
+    function seek(seconds: float) {
+        if root.ready { App.seek(max(0, min(App.duration, seconds))); }
+    }
+
+    pure function position-at(x: length) -> float {
+        return App.duration * max(0, min(1, (x - root.inset) / root.travel));
+    }
+
+    accessible-role: slider;
+    accessible-label: "Позиция в треке";
+    accessible-enabled: ready;
+    accessible-value: shown-position;
+    accessible-value-minimum: 0;
+    accessible-value-maximum: App.duration;
+    accessible-value-step: 2;
+    accessible-action-set-value(v) => { if v.is-float() { root.seek(v.to-float()); } }
+    accessible-action-increment => { root.seek(App.position + 2); }
+    accessible-action-decrement => { root.seek(App.position - 2); }
+    forward-focus: keyboard;
+
+    Rectangle {
+        x: root.inset; width: root.travel; height: 4px;
+        border-radius: 2px; background: Colors.line;
+        Rectangle {
+            x: 0; width: root.progress; height: parent.height;
+            border-radius: 2px; background: Colors.accent;
+        }
+    }
+    Rectangle {
+        x: root.inset + root.progress - self.width / 2;
+        width: 18px; height: self.width; border-radius: self.width / 2;
+        background: root.ready ? Colors.accent : Colors.line;
+        border-width: keyboard.has-focus ? 2px : 0px; border-color: Colors.ink;
+    }
+    seek-area := TouchArea {
+        enabled: root.ready;
+        mouse-cursor: pointer;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.cancel { root.dragging = false; }
+            if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
+                keyboard.focus();
+                root.drag-position = root.position-at(self.mouse-x);
+                root.dragging = true;
+            }
+            if event.button == PointerEventButton.left && event.kind == PointerEventKind.up && root.dragging {
+                root.seek(root.position-at(self.mouse-x));
+                root.dragging = false;
+            }
+        }
+        moved => { if root.dragging { root.drag-position = root.position-at(self.mouse-x); } }
+    }
+    keyboard := FocusScope {
+        enabled: root.ready;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.LeftArrow { root.seek(App.position - 2); return accept; }
+            if event.text == Key.RightArrow { root.seek(App.position + 2); return accept; }
+            if event.text == Key.Home { root.seek(0); return accept; }
+            if event.text == Key.End { root.seek(App.duration); return accept; }
+            return reject;
+        }
+    }
+}
+
+component PlayerStrip inherits Rectangle {
+    background: Colors.surface;
+    height: 104px;
+
+    pure function stamp(seconds: float) -> string {
+        let whole = floor(max(0, seconds));
+        let mins = floor(whole / 60);
+        let rest = whole - mins * 60;
+        return "\{mins}:" + (rest < 10 ? "0" : "") + "\{rest}";
+    }
+
+    HorizontalLayout {
+        x: 20px; y: 7px; width: root.width - 40px; height: 23px;
+        spacing: 8px;
+        Label { text: root.stamp(progress.shown-position); font-size: 11px; color: Colors.quiet; width: 38px; }
+        progress := TrackProgress {}
+        Label { text: root.stamp(App.duration); font-size: 11px; color: Colors.quiet; width: 38px; horizontal-alignment: right; }
+    }
+
+    transport := HorizontalLayout {
+        width: 126px; height: 38px; x: (root.width - self.width) / 2; y: 48px;
+        spacing: 6px;
+        Action { label: "Предыдущий трек"; icon: @image-url("fontawesome/backward-step.svg"); icon-only: true; enabled: App.can-prev; activated => { App.prev(); } }
+        Action { label: App.playing ? "Пауза" : "Воспроизвести"; icon: App.playing ? @image-url("fontawesome/pause.svg") : @image-url("fontawesome/play.svg"); icon-only: true; strong: true; enabled: App.login != ""; activated => { App.play-pause(); } }
+        Action { label: "Следующий трек"; icon: @image-url("fontawesome/forward-step.svg"); icon-only: true; enabled: App.has-track; activated => { App.next(); } }
+    }
+
+    HorizontalLayout {
+        x: 20px; y: transport.y; width: transport.x - self.x - 12px; height: transport.height;
+        spacing: 6px;
+        if !App.fullscreen: Cover { width: 40px; height: 40px; artwork: App.cover; show-art: App.has-track; }
+        if !App.fullscreen: Rectangle {
+            horizontal-stretch: 1;
+            VerticalLayout {
+            alignment: center; spacing: 2px;
+            Label { text: App.has-track ? App.title : "Воспроизведение"; font-size: 14px; font-weight: 600; }
+            Label { text: App.loading ? "Загрузка…" : App.has-track ? App.artists : "Трек не выбран"; color: Colors.quiet; font-size: 12px; }
+            }
+            TouchArea {
+                enabled: App.has-track;
+                pointer-event(event) => {
+                    if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                        App.lite-track-context("current", 0, "");
+                    }
+                }
+            }
+        }
+        if App.fullscreen: Rectangle { horizontal-stretch: 1; }
+        Action { label: App.liked ? "Убрать лайк" : "Поставить лайк"; icon: App.liked ? @image-url("player-icons/liked.svg") : @image-url("player-icons/not_liked.svg"); icon-size: 22px; icon-only: true; selected: App.liked; enabled: App.has-track; activated => { App.like(); } }
+        Action { label: "В плейлист"; icon: @image-url("fontawesome/plus.svg"); icon-only: true; enabled: App.has-track; activated => { App.open-track-menu(0px, 0px); } }
+        if App.fullscreen && !App.is-wave: Action {
+            label: "Вразброс"; icon: @image-url("fontawesome/shuffle.svg"); icon-only: true; selected: App.shuffle; enabled: App.has-track;
+            activated => { App.toggle-shuffle(); }
+        }
+    }
+
+    HorizontalLayout {
+        x: transport.x + transport.width + 12px; y: transport.y; width: root.width - self.x - 20px; height: transport.height;
+        alignment: end;
+        spacing: 6px;
+        if App.fullscreen: Action {
+            label: App.repeat == 2 ? "Повтор трека" : App.repeat == 1 ? "Повтор списка" : "Повтор";
+            icon: @image-url("fontawesome/arrows-rotate.svg"); icon-only: true;
+            selected: App.repeat != 0; enabled: App.has-track; activated => { App.cycle-repeat(); }
+        }
+        if !App.fullscreen && App.has-track && App.has-lyrics: Action {
+            label: "Текст трека"; icon: @image-url("player-icons/lyrics.svg"); icon-size: 22px; icon-only: true;
+            selected: App.lite-lyrics-open; activated => { App.lite-lyrics-open = !App.lite-lyrics-open; }
+        }
+        Action {
+            label: "Скачать"; icon: @image-url("fontawesome/download.svg"); icon-only: !App.fullscreen && root.width < 950px;
+            enabled: App.has-track && !App.lite-downloading; activated => { App.lite-choose-download("current", 0); }
+        }
+        if !App.fullscreen: Action {
+            label: "На весь экран"; icon: @image-url("fontawesome/expand.svg");
+            icon-only: true; enabled: App.has-track; activated => { App.open-fullscreen(0); }
+        }
+        VerticalLayout {
+            width: 15px; alignment: center;
+            Image { source: @image-url("fontawesome/volume-high.svg"); width: 15px; height: 15px; colorize: Colors.quiet; }
+        }
+        Slider { width: 64px; value: App.volume; maximum: 1; changed(v) => { App.set-volume(v); } accessible-label: "Громкость"; }
+    }
+}
+
+component CaptionControl inherits Rectangle {
+    in property <int> kind; // 0 minimize, 1 maximize/restore, 2 close
+    callback activated;
+    width: 34px;
+    background: area.pressed ? Colors.hover : area.has-hover ? (kind == 2 ? #70373d : Colors.raised) : transparent;
+    accessible-role: button;
+    accessible-label: kind == 0 ? "Свернуть" : kind == 2 ? "Закрыть" : App.maximized ? "Восстановить" : "Развернуть";
+    accessible-action-default => { root.activated(); }
+    if kind == 0: Rectangle { width: 11px; height: 1px; background: Colors.ink; }
+    if kind == 1 && !App.maximized: Rectangle {
+        width: 10px; height: 9px; background: transparent; border-width: 1px; border-color: Colors.ink; border-radius: 1px;
+    }
+    if kind == 1 && App.maximized: Path {
+        width: 12px; height: 12px;
+        commands: "M 3 2 H 10 V 9 M 1 4 H 8 V 11 H 1 Z"; stroke: Colors.ink; stroke-width: 1px; viewbox-width: 12; viewbox-height: 12;
+    }
+    if kind == 2: Path {
+        width: 12px; height: 12px;
+        commands: "M 2 2 L 10 10 M 10 2 L 2 10"; stroke: Colors.ink; stroke-width: 1px; viewbox-width: 12; viewbox-height: 12;
+    }
+    area := TouchArea { clicked => { root.activated(); } }
+}
+
+component WindowBar inherits Rectangle {
+    height: 34px;
+    background: Colors.bg;
+    HorizontalLayout {
+        padding-left: 16px;
+        Label {
+            text: App.app-name; horizontal-stretch: 1; color: Colors.quiet;
+            font-size: 12px;
+        }
+        CaptionControl { kind: 0; activated => { App.minimize(); } }
+        CaptionControl {
+            kind: 1;
+            activated => { App.toggle-maximize(); }
+        }
+        CaptionControl { kind: 2; activated => { App.close(); } }
+    }
+    if App.linux: TouchArea {
+        x: 0; y: 0; width: parent.width - 102px; height: parent.height;
+        pointer-event(event) => { if event.kind == PointerEventKind.down && event.button == PointerEventButton.left { App.drag-window(); } }
+    }
+}
+
+component LoginPanel inherits Rectangle {
+    background: Colors.bg;
+
+    function submit-token() {
+        if App.lite-token-input != "" && !App.lite-token-checking {
+            let input = App.lite-token-input;
+            App.lite-token-input = "";
+            App.lite-token-login(input);
+        }
+    }
+
+    Rectangle {
+        width: min(474px, parent.width - 48px);
+        height: 316px;
+        border-radius: 16px;
+        background: Colors.surface;
+        border-width: 1px;
+        border-color: Colors.line;
+
+        VerticalLayout {
+            padding: 28px;
+            alignment: center;
+            spacing: 12px;
+
+            Label {
+                text: "Вход в Яндекс Музыку";
+                font-family: App.lite-brand-fonts ? "YS Music Headline" : "Segoe UI";
+                font-size: 26px; font-weight: 700;
+            }
+            if !App.lite-login-device: Label {
+                text: "Вставьте OAuth-токен с доступом к Яндекс Музыке.";
+                color: Colors.quiet; font-size: 14px; wrap: word-wrap;
+            }
+            if !App.lite-login-device: HorizontalLayout {
+                spacing: 8px;
+                LineEdit {
+                    text <=> App.lite-token-input;
+                    input-type: password;
+                    placeholder-text: "OAuth-токен";
+                    accessible-label: "OAuth-токен";
+                    horizontal-stretch: 1;
+                    enabled: !App.lite-token-checking;
+                    accepted(value) => { root.submit-token(); }
+                }
+                Action { label: "Вставить"; enabled: !App.lite-token-checking; activated => { App.lite-token-paste(); } }
+            }
+            if !App.lite-login-device: HorizontalLayout {
+                spacing: 8px; alignment: start;
+                Action {
+                    label: App.lite-token-checking ? "Проверяем токен…" : "Войти";
+                    strong: true;
+                    enabled: App.lite-token-input != "" && !App.lite-token-checking;
+                    activated => { root.submit-token(); }
+                }
+                Action { label: "Войти по коду"; activated => { App.lite-token-input = ""; App.lite-login-device = true; App.login-start(); } }
+            }
+            if !App.lite-login-device && App.lite-token-error != "": Label {
+                text: App.lite-token-error; color: #ffb9ac; font-size: 13px;
+                wrap: word-wrap; overflow: clip;
+            }
+            if App.lite-login-device: Label {
+                text: App.login-code != "" ? "Откройте ya.ru/device и введите этот код."
+                     : App.login-error != "" ? App.login-error : "Запрашиваем код входа у Яндекса…";
+                color: Colors.quiet; font-size: 14px; wrap: word-wrap; overflow: clip;
+            }
+            if App.lite-login-device && App.login-code != "": Label {
+                text: App.login-code; color: Colors.accent; font-size: 34px; font-weight: 700;
+            }
+            if App.lite-login-device: HorizontalLayout {
+                spacing: 8px; alignment: start;
+                if App.login-code != "": Action { label: "Открыть ya.ru/device"; strong: true; activated => { App.login-open(); } }
+                if App.login-code != "": Action { label: "Скопировать код"; activated => { App.login-copy(); } }
+                if App.login-code == "" && App.login-error != "": Action { label: "Запросить новый код"; strong: true; activated => { App.login-start(); } }
+            }
+            if App.lite-login-device: HorizontalLayout {
+                alignment: start;
+                Action { label: "Ввести токен"; activated => { App.lite-login-device = false; App.lite-login-cancel(); } }
+            }
+            if App.lite-login-device && App.toast != "": Label { text: App.toast; color: Colors.accent; font-size: 12px; }
+        }
+    }
+}
+
+component LyricsPanel inherits Rectangle {
+    vertical-stretch: 1;
+    property <int> active-line: App.lyric-current;
+    property <bool> follow: true;
+
+    function follow-line() {
+        if follow && active-line >= 0 && active-line < App.lyrics.length {
+            lines.ensure-row-visible(min(active-line + 1, App.lyrics.length - 1), ScrollBehavior.smooth);
+        }
+    }
+
+    changed active-line => { follow-line(); }
+    changed follow => { follow-line(); }
+    init => { follow-line(); }
+
+    VerticalLayout {
+        padding: 20px; spacing: 9px;
+        HorizontalLayout {
+            spacing: 8px;
+            Label { text: "Текст трека"; font-size: 25px; font-weight: 700; horizontal-stretch: 1; }
+            Action { label: "Следить за строкой"; selected: root.follow; enabled: App.lyrics.length > 0 && App.lyrics[0].time >= 0; activated => { root.follow = !root.follow; } }
+            Action { label: "Закрыть текст"; icon: @image-url("fontawesome/xmark.svg"); icon-only: true; activated => { if App.fullscreen { App.fs-mode = 0; } else { App.lite-lyrics-open = false; } } }
+        }
+        Label { text: App.title; color: Colors.quiet; font-size: 14px; }
+        if App.lyrics.length == 0: Label {
+            text: App.lyrics-loading ? "Загружаем текст…" : "Текст для этого трека недоступен";
+            color: Colors.quiet;
+        }
+        lines := ListView {
+            vertical-stretch: 1;
+            for line[i] in App.lyrics: Rectangle {
+                height: max(38px, lyric.preferred-height + 16px);
+                border-radius: 8px;
+                background: root.active-line == i ? #223b35 : tap.has-hover && tap.enabled ? Colors.surface : transparent;
+                animate background { duration: 200ms; }
+                Label {
+                    x: 10px; width: parent.width - 22px; height: parent.height;
+                    visible: root.active-line != i || !App.lite-lyric-word-timed;
+                    text: line.text; font-size: App.fullscreen ? 27px : 18px; wrap: word-wrap; overflow: clip;
+                    color: root.active-line == i ? Colors.accent : Colors.quiet;
+                    font-weight: 600;
+                    animate color { duration: 200ms; }
+                }
+                if root.active-line == i && App.lite-lyric-word-timed: StyledText {
+                    x: 10px; width: parent.width - 22px; height: parent.height;
+                    text: @markdown("<font color=\"#8de8cb\">\{App.lite-lyric-prefix}</font><font color=\"#acbbba\">\{App.lite-lyric-suffix}</font>");
+                    default-font-size: App.fullscreen ? 27px : 18px;
+                    vertical-alignment: center;
+                }
+                lyric := Text {
+                    width: parent.width - 22px; visible: false;
+                    text: line.text; font-size: App.fullscreen ? 27px : 18px; wrap: word-wrap;
+                    font-weight: 600;
+                }
+                tap := TouchArea { enabled: line.time >= 0; mouse-cursor: pointer; clicked => { App.seek-lyric(i); } }
+            }
+        }
+        if App.lyrics-writers != "" || App.lyrics-source != "": Label {
+            text: App.lyrics-writers + (App.lyrics-source == "" ? "" : (App.lyrics-writers == "" ? "" : "  ·  ") + "Источник — " + App.lyrics-source); color: Colors.quiet; font-size: 12px; }
+    }
+}
+
+
+component ScreenPlayer inherits Rectangle {
+    background: @linear-gradient(155deg, #121b1c 0%, #171f21 53%, #101416 100%);
+
+    VerticalLayout {
+        padding-left: 32px;
+        padding-right: 32px;
+        padding-top: 20px;
+        padding-bottom: 24px;
+        spacing: 14px;
+
+        HorizontalLayout {
+            height: 40px;
+            spacing: 8px;
+            Action { label: "Выйти из режима плеера"; activated => { App.fullscreen = false; } }
+            Label {
+                text: App.source-title;
+                color: Colors.quiet;
+                font-size: 15px;
+                horizontal-stretch: 1;
+            }
+            if App.has-lyrics: Action {
+                label: "Текст"; icon: @image-url("player-icons/lyrics.svg"); icon-size: 22px; selected: App.fs-mode == 2;
+                activated => { App.fs-mode = App.fs-mode == 2 ? 0 : 2; }
+            }
+            Action {
+                label: "Очередь"; icon: @image-url("player-icons/playQueue_m.svg"); icon-size: 22px; selected: App.fs-mode == 1;
+                activated => { App.fs-mode = App.fs-mode == 1 ? 0 : 1; }
+            }
+        }
+
+        HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: 20px;
+            artwork-panel := Rectangle {
+                horizontal-stretch: 1;
+                property <length> artwork-size: max(0px, min(580px, min(self.width - 18px, self.height - 104px)));
+                VerticalLayout {
+                    x: 0; y: 0; width: parent.width; height: parent.height;
+                    alignment: center;
+                    spacing: 10px;
+                    Rectangle {
+                        height: artwork-panel.artwork-size;
+                        Cover {
+                            x: (parent.width - self.width) / 2;
+                            width: parent.height; height: parent.height;
+                            hero: true;
+                            artwork: App.cover-big.width > 0 ? App.cover-big : App.cover;
+                        }
+                    }
+                    Label {
+                        text: App.title; horizontal-alignment: center;
+                        font-family: App.lite-brand-fonts ? "YS Music Headline" : "Segoe UI";
+                        font-size: 30px; font-weight: 700;
+                    }
+                    Label {
+                        text: App.artists; color: Colors.quiet;
+                        font-size: 16px; horizontal-alignment: center;
+                    }
+                }
+            }
+
+            if App.fs-mode != 0: Rectangle {
+                width: min(660px, root.width * 0.46);
+                background: Colors.surface;
+                border-radius: 16px; clip: true;
+                border-width: 1px; border-color: Colors.line;
+                if App.fs-mode == 2: LyricsPanel {}
+                if App.fs-mode == 1: VerticalLayout {
+                    padding: 18px; spacing: 12px;
+                    Label { text: "Далее в очереди"; font-size: 25px; font-weight: 700; }
+                    if App.queue.length == 0: Label { text: "Очередь пока пуста"; color: Colors.quiet; }
+                    ListView {
+                        vertical-stretch: 1;
+                        for track[i] in App.queue: SongRow {
+                            menu => { App.lite-track-context("queue", i, track.id); }
+                            song: track; can-like: false; can-download: false; can-remove: true;
+                            play => { App.jump-queue(i); }
+                            remove => { App.remove-queue(i, track.id); }
+                        }
+                    }
+                }
+            }
+        }
+
+        if App.toast != "": Label { text: App.toast; color: Colors.accent; font-size: 13px; }
+        Rectangle {
+            height: 109px;
+            PlayerStrip {}
+        }
+    }
+}
+
+component WaveRecommendation inherits Rectangle {
+    in property <WheelEntry> item;
+    in property <bool> settings;
+    in property <bool> selected;
+    in property <bool> keyboard-focused;
+    in property <bool> enabled;
+    callback play;
+    callback scroll(length) -> EventResult;
+    height: 54px;
+    border-radius: 10px;
+    border-width: keyboard-focused ? 1px : 0px;
+    border-color: Colors.accent;
+    background: tap.has-hover || selected ? Colors.raised : transparent;
+    accessible-role: button;
+    accessible-enabled: enabled;
+    accessible-label: settings ? item.name : "Включить: " + item.name;
+    accessible-action-default => { if enabled { root.play(); } }
+
+    HorizontalLayout {
+        padding-left: 8px; padding-right: 10px; spacing: 9px;
+        VerticalLayout {
+            width: 42px; alignment: center;
+            Rectangle {
+                height: 42px; border-radius: 10px; clip: true;
+                background: #223b35;
+                if !root.settings: VibeArtwork { item: root.item; width: 38px; height: 38px; }
+                if root.settings: Image { source: @image-url("fontawesome/gear.svg"); width: 21px; height: 21px; colorize: Colors.accent; }
+            }
+        }
+        Label {
+            text: root.settings && root.width < 260px ? "Настроить\nМою волну" : root.item.name;
+            font-size: 14px; font-weight: 650;
+        }
+        VerticalLayout {
+            width: 12px; alignment: center;
+            Image {
+                source: root.settings ? @image-url("fontawesome/ellipsis.svg") : @image-url("fontawesome/play.svg"); height: 12px;
+                colorize: tap.has-hover || root.selected ? Colors.accent : Colors.quiet;
+            }
+        }
+    }
+
+    tap := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.play(); }
+        scroll-event(event) => { return root.scroll(event.delta-y); }
+    }
+}
+
+component VibeWheel inherits Rectangle {
+    in property <bool> ready;
+    property <int> count: App.wheel.length + 1;
+    property <float> turn;
+    property <length> pitch: clamp(self.height / 5, 57px, 96px);
+    clip: true;
+
+    changed count => { root.turn = root.wrap(root.turn); }
+
+    pure function wrap(value: float) -> float {
+        return value - floor(value / root.count) * root.count;
+    }
+
+    function scroll(delta: length) -> EventResult {
+        if delta == 0px || root.count < 2 { return reject; }
+        root.turn = root.wrap(root.turn - delta / App.wheel-notch);
+        return accept;
+    }
+
+    function activate(index: int) {
+        if index == 0 { App.open-wave-settings(); }
+        else { App.play-wheel(index - 1); }
+    }
+
+    focus := FocusScope {
+        focus-on-click: false;
+        enabled: root.ready;
+        key-pressed(event) => {
+            if event.text == Key.UpArrow || event.text == Key.DownArrow {
+                root.turn = root.wrap(round(root.turn) + (event.text == Key.UpArrow ? -1 : 1));
+                return accept;
+            }
+            if event.text == Key.Return || event.text == " " {
+                root.activate(floor(root.wrap(round(root.turn))));
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    TouchArea { scroll-event(event) => { return root.scroll(event.delta-y); } }
+    for index in root.count: WaveRecommendation {
+        property <float> distance: root.wrap(index - root.turn + root.count / 2.0) - root.count / 2.0;
+        property <length> displacement: distance * root.pitch;
+        property <length> inset: min(34px, abs(distance) * abs(distance) * 5px);
+        x: inset; y: (root.height - self.height) / 2 + displacement;
+        width: root.width - inset;
+        visible: abs(displacement) < (root.height + self.height) / 2;
+        opacity: clamp((root.height / 2 + self.height / 3 - abs(displacement)) / root.pitch, 0.28, 1);
+        item: index == 0 ? { name: "Настроить Мою волну" } : App.wheel[index - 1];
+        settings: index == 0;
+        selected: distance > -0.5 && distance <= 0.5;
+        keyboard-focused: focus.has-focus && self.selected;
+        enabled: root.ready;
+        play => { focus.focus(); root.activate(index); }
+        scroll(delta) => { return root.scroll(delta); }
+    }
+}
+
+component WaveSettingsPanel inherits Rectangle {
+    property <int> columns: self.width >= 435px ? 3 : 2;
+    property <length> option-width: (self.width - 44px - 8px * (columns - 1)) / columns;
+    background: Colors.surface;
+    border-radius: 14px; border-width: 1px; border-color: Colors.line;
+    clip: true;
+
+    TouchArea { scroll-event(event) => { return accept; } }
+    keys := FocusScope {
+        focus-on-click: false;
+        init => { self.focus(); }
+        capture-key-pressed(event) => {
+            if event.text == Key.Escape { App.wave-settings-open = false; return accept; }
+            return reject;
+        }
+        VerticalLayout {
+            padding: 18px; spacing: 12px;
+            HorizontalLayout {
+                spacing: 8px;
+                Label { text: "Настроить Мою волну"; font-size: 19px; font-weight: 750; horizontal-stretch: 1; }
+                Action {
+                    label: "Сбросить настройки"; icon: @image-url("fontawesome/arrows-rotate.svg");
+                    icon-only: true; enabled: App.wave-settings.length > 0;
+                    activated => { App.lite-clear-wave-tuning(); }
+                }
+                Action {
+                    label: "Закрыть настройки"; icon: @image-url("fontawesome/xmark.svg");
+                    icon-only: true; activated => { App.wave-settings-open = false; }
+                }
+            }
+            if App.lite-wave-loading || App.lite-wave-error: Label {
+                text: App.lite-wave-loading ? "Загружаем настройки волны…" : "Не удалось загрузить настройки волны";
+                color: Colors.quiet;
+            }
+            if App.lite-wave-error: Action {
+                label: "Повторить"; activated => { App.open-wave-settings(); }
+            }
+            if !App.lite-wave-loading && !App.lite-wave-error && App.wave-settings.length == 0: Label {
+                text: "Сейчас нет доступных фильтров"; color: Colors.quiet;
+            }
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    padding-top: 2px; padding-bottom: 10px; spacing: 16px; alignment: start;
+                    for group[g] in App.wave-settings: VerticalLayout {
+                        spacing: 7px; alignment: start;
+                        Label { text: group.name; height: 20px; font-size: 14px; color: Colors.quiet; font-weight: 700; }
+                        for row[n] in ceil(group.options.length / root.columns): HorizontalLayout {
+                            spacing: 8px; alignment: start;
+                            for column[c] in min(root.columns, group.options.length - n * root.columns): Action {
+                                property <int> choice: n * root.columns + c;
+                                property <WaveOption> option: group.options[choice];
+                                width: root.option-width;
+                                label: option.name; icon: option.image;
+                                label-limit: root.option-width - (option.image.width > 0 ? 44px : 24px);
+                                selected: option.selected; strong: option.selected;
+                                activated => { App.tune-wave(g, choice); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component WaveHome inherits Rectangle {
+    in property <bool> ready;
+    vertical-stretch: 1;
+    background: #111819;
+    if root.ready: Rectangle { init => { App.lite-load-vibes(); } }
+
+    HorizontalLayout {
+        x: 0; y: 0; width: root.width; height: root.height;
+        VerticalLayout {
+            width: max(245px, min(380px, root.width * 0.34));
+            padding: 14px; spacing: 8px;
+            Label { text: "Рекомендации"; height: 38px; font-size: 20px; font-weight: 700; }
+            VibeWheel { ready: root.ready; vertical-stretch: 1; }
+            if App.wheel.length == 0: Label {
+                text: !root.ready ? "Подключаемся…" : App.lite-vibes-loading ? "Загружаем рекомендации…" : App.lite-vibes-error ? "Не удалось загрузить рекомендации" : "Сейчас нет рекомендаций";
+                color: Colors.quiet; font-size: 13px;
+            }
+            if App.lite-vibes-error: Action {
+                label: "Повторить"; activated => { App.lite-load-vibes(); }
+            }
+        }
+
+        Rectangle {
+            width: 1px; background: #263634;
+        }
+
+        stage := Rectangle {
+            horizontal-stretch: 1;
+            clip: true;
+            background: Colors.bg;
+            VerticalLayout {
+                x: 0; y: 0; width: parent.width; height: parent.height;
+                padding-left: 16px; padding-right: 16px; spacing: 12px; alignment: center;
+                Label {
+                    text: "Моя волна"; height: self.font-size * 1.24;
+                    font-size: min(94px, min(stage.width * 0.135, stage.height * 0.19));
+                    font-family: App.lite-brand-fonts ? "YS Music Headline" : "Segoe UI";
+                    font-weight: 900; horizontal-alignment: center;
+                }
+                if App.has-track && App.is-wave: HorizontalLayout {
+                    height: stage.height > 470px ? 82px : 52px;
+                    alignment: center; spacing: 12px;
+                    Cover { width: parent.height; height: parent.height; artwork: App.cover; }
+                    VerticalLayout {
+                        width: min(260px, stage.width * 0.52); alignment: center;
+                        Label { text: App.title; font-size: 17px; font-weight: 700; }
+                        Label { text: App.artists; color: Colors.quiet; font-size: 13px; }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: center; spacing: 8px;
+                    Action {
+                        label: App.is-wave && App.playing ? "Пауза" : "Включить волну";
+                        icon: App.is-wave && App.playing ? @image-url("fontawesome/pause.svg") : @image-url("fontawesome/play.svg");
+                        button-side: 44px; strong: true; enabled: root.ready;
+                        activated => { if App.is-wave { App.play-pause(); } else { App.reset-wave(); } }
+                    }
+                }
+                if App.lite-shaken-wave: HorizontalLayout {
+                    alignment: center;
+                    Action { label: "Назад к привычному"; icon: @image-url("fontawesome/arrows-rotate.svg"); activated => { App.lite-familiar-wave(); } }
+                }
+            }
+        }
+    }
+    if App.wave-settings-open: Rectangle {
+        background: #080d0e66;
+        TouchArea {
+            clicked => { App.wave-settings-open = false; }
+            scroll-event(event) => { return accept; }
+        }
+        WaveSettingsPanel {
+            width: min(475px, max(350px, parent.width * 0.53));
+            x: parent.width - self.width - 12px;
+            y: 12px; height: parent.height - 24px;
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: App.app-name;
+    no-frame: true;
+    preferred-width: 850px;
+    preferred-height: 610px;
+    min-width: 735px;
+    min-height: 524px;
+    default-font-family: App.lite-brand-fonts ? "YS Text" : "Segoe UI";
+    default-font-size: 14px;
+    background: Colors.bg;
+    changed width => { App.window-resized(); }
+    init => { Palette.color-scheme = ColorScheme.dark; }
+
+    in-out property <bool> queue-view;
+    property <bool> confirm-logout;
+    property <string> rename-title;
+    property <int> edit-request: App.list-edit-request;
+    changed edit-request => {
+        if root.edit-request == 1 && App.list-own {
+            root.rename-title = App.list-title;
+            App.list-edit = 1;
+            App.list-edit-request = 0;
+        }
+    }
+    property <bool> ready: App.login != "";
+
+    work-area := Rectangle {
+        x: 0; y: 34px; width: root.width; height: root.height - self.y;
+
+    if !App.logged-out && !App.fullscreen: HorizontalLayout {
+        spacing: 0px;
+        Rectangle {
+            width: 64px; background: #101617;
+            VerticalLayout {
+                padding: 10px; spacing: 6px;
+                RailAction { label: "Моя волна"; icon: @image-url("player-icons/my_wave.svg"); icon-size: 18px; selected: !root.queue-view && !App.lite-lyrics-open && App.page == Page.wave; enabled: root.ready; activated => { App.lite-lyrics-open = false; root.queue-view = false; App.navigate(Page.wave); } }
+                RailAction { label: "Поиск"; icon: @image-url("fontawesome/magnifying-glass.svg"); selected: !root.queue-view && !App.lite-lyrics-open && App.page == Page.search; enabled: root.ready; activated => { App.lite-lyrics-open = false; root.queue-view = false; App.navigate(Page.search); } }
+                RailAction { label: "Плейлисты"; icon: @image-url("fontawesome/folder-open.svg"); selected: !root.queue-view && !App.lite-lyrics-open && App.page == Page.collection; enabled: root.ready; activated => { App.lite-lyrics-open = false; root.queue-view = false; App.navigate(Page.collection); } }
+                RailAction { label: "Лайки"; icon: @image-url("player-icons/liked.svg"); icon-size: 22px; selected: !root.queue-view && !App.lite-lyrics-open && App.page == Page.list && App.list-kind == "likes"; enabled: root.ready; activated => { App.lite-lyrics-open = false; root.queue-view = false; App.open-likes(); } }
+                RailAction { label: "Очередь"; icon: @image-url("player-icons/playQueue_m.svg"); icon-size: 22px; selected: root.queue-view && !App.lite-lyrics-open; enabled: root.ready; activated => { if App.lite-lyrics-open { App.lite-lyrics-open = false; root.queue-view = true; } else { root.queue-view = !root.queue-view; } } }
+                Rectangle { vertical-stretch: 1; }
+                RailAction {
+                    label: "Настройки"; icon: @image-url("fontawesome/gear.svg"); enabled: root.ready;
+                    selected: App.page == Page.settings && !root.queue-view && !App.lite-lyrics-open;
+                    activated => { App.lite-lyrics-open = false; root.queue-view = false; App.navigate(Page.settings); }
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 0px;
+
+        if root.queue-view && !App.lite-lyrics-open: VerticalLayout {
+            padding: 20px; spacing: 10px;
+            Label { text: "Очередь"; font-size: 25px; font-weight: 700; }
+            if App.queue.length == 0: Label { text: "Очередь пока пуста"; color: Colors.quiet; }
+            ListView {
+                vertical-stretch: 1;
+                for track[i] in App.queue: SongRow {
+                    menu => { App.lite-track-context("queue", i, track.id); }
+                    song: track; can-like: false; can-download: false; can-remove: true;
+                    play => { App.jump-queue(i); }
+                    remove => { App.remove-queue(i, track.id); }
+                }
+            }
+        }
+
+        if !root.queue-view && !App.lite-lyrics-open && App.page == Page.wave: WaveHome {
+            ready: root.ready;
+        }
+
+        if !root.queue-view && !App.lite-lyrics-open && App.page == Page.collection: VerticalLayout {
+            padding: 20px; spacing: 10px;
+            HorizontalLayout {
+                spacing: 8px;
+                Label { text: "Плейлисты"; font-size: 25px; font-weight: 700; horizontal-stretch: 1; }
+                Action { label: "Создать плейлист"; icon: @image-url("fontawesome/plus.svg"); enabled: !App.coll-loading; activated => { App.create-playlist(); } }
+            }
+            HorizontalLayout {
+                alignment: start; spacing: 6px;
+                for name[i] in App.playlist-tabs: Action {
+                    label: name; selected: App.playlist-tab == i; activated => { App.select-playlist-tab(i); }
+                }
+            }
+            if App.coll-loading || App.playlists.length == 0: Label { text: App.coll-loading ? "Загружаем плейлисты…" : "Здесь пока нет плейлистов"; color: Colors.quiet; }
+            ListView {
+                vertical-stretch: 1;
+                for playlist[i] in App.playlists: Rectangle {
+                    height: 54px;
+                    background: mouse.has-hover ? Colors.surface : transparent;
+                    border-radius: 8px;
+                    mouse := TouchArea { mouse-cursor: pointer; clicked => { App.open-playlist(i); } }
+                    HorizontalLayout {
+                        padding: 6px; spacing: 9px;
+                        Cover { width: 38px; height: 38px; artwork: playlist.cover; }
+                        VerticalLayout {
+                            alignment: center; horizontal-stretch: 1;
+                            Label { text: playlist.title; font-weight: 600; }
+                            Label { text: playlist.subtitle; color: Colors.quiet; font-size: 12px; }
+                        }
+                        Action { label: "Открыть"; activated => { App.open-playlist(i); } }
+                    }
+                }
+            }
+        }
+
+        if !root.queue-view && !App.lite-lyrics-open && App.page == Page.list: VerticalLayout {
+            padding: 20px; spacing: 10px;
+            HorizontalLayout {
+                spacing: 8px;
+                Action { label: "Назад"; enabled: App.can-back; activated => { App.go-back(); } }
+                Label { text: App.list-title; font-size: 23px; font-weight: 700; horizontal-stretch: 1; }
+                if App.list-own: Action { label: "Переименовать"; activated => { root.rename-title = App.list-title; App.list-edit = 1; } }
+                Action { label: App.repeat == 2 ? "Повтор трека" : App.repeat == 1 ? "Повтор списка" : "Повтор"; selected: App.repeat != 0; enabled: App.tracks.length > 0; activated => { App.cycle-repeat(); } }
+                Action { label: App.shuffle ? "Вразброс ✓" : "Вразброс"; selected: App.shuffle; enabled: App.tracks.length > 0; activated => { App.toggle-shuffle(); } }
+                Action { label: App.list-source && App.playing ? "Пауза" : "Слушать"; strong: true; enabled: App.tracks.length > 0; activated => { App.play-header(); } }
+            }
+            if App.list-edit == 1: HorizontalLayout {
+                spacing: 8px;
+                LineEdit {
+                    text <=> root.rename-title;
+                    changed has-focus => { App.text-focused = self.has-focus; }
+                    accepted(value) => { if value != "" { App.list-save-title(value); App.list-edit = 0; App.text-focused = false; } }
+                }
+                Action { label: "Сохранить"; icon: @image-url("fontawesome/check.svg"); enabled: root.rename-title != ""; activated => { App.list-save-title(root.rename-title); App.list-edit = 0; App.text-focused = false; } }
+                Action { label: "Отмена"; activated => { App.list-edit = 0; App.text-focused = false; } }
+            }
+            if App.list-loading || App.tracks.length == 0: Label { text: App.list-loading ? "Загружаем треки…" : "Здесь пока нет треков"; color: Colors.quiet; }
+            ListView {
+                vertical-stretch: 1;
+                for track[i] in App.tracks: SongRow {
+                    menu => { App.lite-track-context("list", i, track.id); }
+                    init => { App.request-cover(i); }
+                    song: track; current: App.list-source && App.list-current == i;
+                    play => { App.play-list(i); }
+                    favorite => { App.like-track(i); }
+                    download => { App.lite-choose-download("list", i); }
+                }
+            }
+        }
+
+        if !root.queue-view && !App.lite-lyrics-open && App.page == Page.search: VerticalLayout {
+            padding: 20px; spacing: 10px;
+            Label { text: "Поиск"; font-size: 25px; font-weight: 700; }
+            HorizontalLayout {
+                spacing: 8px;
+                LineEdit {
+                    text <=> App.search-text;
+                    placeholder-text: "Название трека или исполнитель";
+                    horizontal-stretch: 1;
+                    edited(text) => { App.search-edited(text); }
+                    accepted(text) => { App.lite-search-submit(text); }
+                }
+                Action { label: "Найти"; strong: true; enabled: App.search-text != ""; activated => { App.lite-search-submit(App.search-text); } }
+                Action {
+                    label: "Очистить"; icon: @image-url("fontawesome/xmark.svg"); icon-only: true; enabled: App.search-text != "";
+                    activated => { App.search-text = ""; App.lite-search-submit(""); }
+                }
+            }
+            if App.search-text != "" && (App.lite-search-pending || App.results-loading || App.lite-search-failed
+                || (App.searching && App.sr-tracks.length == 0 && App.sr-artists.length == 0
+                    && App.sr-albums.length == 0 && App.sr-playlists.length == 0)): Label {
+                text: App.lite-search-pending || App.results-loading ? "Ищем…" : App.lite-search-failed ? "Поиск недоступен. Нажмите «Найти», чтобы повторить." : "Ничего не найдено";
+                color: Colors.quiet;
+            }
+            if App.search-text == "": HorizontalLayout {
+                alignment: start; spacing: 8px;
+                Action { label: "Популярное"; selected: App.search-tab == 0; activated => { App.search-tab = 0; } }
+                Action { label: "История"; selected: App.search-tab == 1; activated => { App.search-tab = 1; } }
+            }
+            if App.search-text == "" && App.search-loading: Label { text: "Загружаем подборки…"; color: Colors.quiet; }
+            if App.search-text == "": ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 18px; padding-top: 4px; padding-bottom: 12px;
+                    if App.search-tab == 0 && App.search-suggest.length > 0: VerticalLayout {
+                        spacing: 6px;
+                        Label { text: "Что ищут"; font-size: 19px; font-weight: 700; }
+                        HorizontalLayout {
+                            spacing: 8px; alignment: start;
+                            for suggestion in min(3, App.search-suggest.length): Action {
+                                label: App.search-suggest[suggestion];
+                                label-limit: 178px;
+                                activated => { App.open-suggest(suggestion); }
+                            }
+                        }
+                    }
+                    if App.search-tab == 0 && App.search-mixes.length > 0: CardBlock { heading: "Подборки музыки"; block: "search-mixes"; items: App.search-mixes; }
+                    if App.search-tab == 0 && App.search-neural.length > 0: CardBlock { heading: "Нейроподборки"; block: "search-neural"; items: App.search-neural; }
+                    if App.search-tab == 0 && App.search-missed.length > 0: CardBlock { heading: "Вы могли пропустить"; block: "search-missed"; items: App.search-missed; }
+                    if App.search-tab == 0 && App.search-newpl.length > 0: CardBlock { heading: "Больше новой музыки"; block: "search-newpl"; items: App.search-newpl; }
+                    if App.search-tab == 0 && App.search-chart.length > 0: VerticalLayout {
+                        spacing: 4px;
+                        Label { text: "Чарт"; font-size: 19px; font-weight: 700; }
+                        for row[i] in min(App.search-chart.length, 8): SongRow {
+                            property <ChartRow> chart: App.search-chart[i];
+                            song: chart.item; play => { App.play-chart(i); }
+                            favorite => { App.like-chart(i); }
+                            download => { App.lite-choose-download("chart", i); }
+                            menu => { App.lite-track-context("chart", i, chart.item.id); }
+                        }
+                    }
+                    if App.search-tab == 1 && App.lite-search-recent.length == 0 && App.search-history.length == 0: Label {
+                        text: "Здесь появятся недавние запросы"; color: Colors.quiet;
+                    }
+                    if App.search-tab == 1 && App.lite-search-recent.length > 0: VerticalLayout {
+                        spacing: 6px;
+                        Label { text: "Недавние запросы"; font-size: 19px; font-weight: 700; }
+                        for query in App.lite-search-recent: Action {
+                            label: query; icon: @image-url("fontawesome/magnifying-glass.svg");
+                            activated => { App.search-text = query; App.lite-search-submit(query); }
+                        }
+                    }
+                    if App.search-tab == 1 && App.search-history.length > 0: CardBlock { heading: "История поиска"; block: "search-history"; items: App.search-history; }
+                }
+            }
+            if App.search-text != "" && !App.lite-search-pending && !App.results-loading && !App.lite-search-failed: ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 16px; padding-bottom: 12px;
+                    if App.sr-tracks.length > 0: VerticalLayout {
+                        spacing: 4px;
+                        HorizontalLayout {
+                            Label { text: "Треки"; font-size: 19px; font-weight: 700; horizontal-stretch: 1; }
+                            if !App.search-tracks-only && App.sr-tracks.length > 6: Action { label: "Все треки"; activated => { App.open-search-tracks(); } }
+                        }
+                        for row[i] in (App.search-tracks-only ? App.sr-tracks.length : min(App.sr-tracks.length, 6)): SongRow {
+                            property <TrackItem> track: App.sr-tracks[i];
+                            menu => { App.lite-track-context("results", i, track.id); }
+                            song: track;
+                            play => { App.play-result(i); }
+                            favorite => { App.like-result(i); }
+                            download => { App.lite-choose-download("results", i); }
+                        }
+                    }
+                    if !App.search-tracks-only && App.sr-artists.length > 0: CardBlock { heading: "Исполнители"; block: "sr-artists"; items: App.sr-artists; }
+                    if !App.search-tracks-only && App.sr-albums.length > 0: CardBlock { heading: "Альбомы"; block: "sr-albums"; items: App.sr-albums; }
+                    if !App.search-tracks-only && App.sr-playlists.length > 0: CardBlock { heading: "Плейлисты"; block: "sr-playlists"; items: App.sr-playlists; }
+                }
+            }
+        }
+
+        if !root.queue-view && !App.lite-lyrics-open && (App.page == Page.grid || App.page == Page.artist): VerticalLayout {
+            padding: 20px; spacing: 10px;
+            HorizontalLayout {
+                spacing: 8px;
+                Action { label: "Назад"; enabled: App.can-back; activated => { App.go-back(); } }
+                Label { text: App.page == Page.grid ? App.grid-title : App.ar-name; horizontal-stretch: 1; font-size: 24px; font-weight: 700; }
+                if App.page == Page.artist: Action { label: "Все треки"; activated => { App.open-card("artist-tracks", 0); } }
+            }
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 16px;
+                    if App.page == Page.grid: CardBlock { block: "grid"; items: App.grid-cards; }
+                    if App.page == Page.artist && App.ar-popular.length > 0: VerticalLayout {
+                        spacing: 4px;
+                        Label { text: "Популярные треки"; font-size: 19px; font-weight: 700; }
+                        for track[i] in App.ar-popular: SongRow {
+                            song: track;
+                            play => { App.artist-play-track(i); }
+                            favorite => { App.artist-like-track(i); }
+                            download => { App.lite-choose-download("ar-popular", i); }
+                            menu => { App.lite-track-context("ar-popular", i, track.id); }
+                        }
+                    }
+                    if App.page == Page.artist && App.ar-albums.length > 0: CardBlock { heading: "Альбомы"; block: "ar-albums"; items: App.ar-albums; }
+                }
+            }
+        }
+
+        if !root.queue-view && !App.lite-lyrics-open && App.page == Page.landing: VerticalLayout {
+            padding: 20px; spacing: 10px;
+            HorizontalLayout {
+                spacing: 8px;
+                Action { label: "Назад"; enabled: App.can-back; activated => { App.go-back(); } }
+                Label { text: App.landing-title; horizontal-stretch: 1; font-size: 24px; font-weight: 700; }
+            }
+            if App.landing-tabs.length > 1: HorizontalLayout {
+                alignment: start; spacing: 8px;
+                for tab[i] in App.landing-tabs: Action {
+                    label: tab.title; selected: App.landing-tab == i; activated => { App.landing-select-tab(i); }
+                }
+            }
+            if App.landing-loading: Label { text: "Загружаем подборку…"; color: Colors.quiet; }
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 16px;
+                    for block[b] in App.landing-blocks: VerticalLayout {
+                        spacing: 6px;
+                        if block.title != "": Label { text: block.title; font-size: 19px; font-weight: 700; }
+                        for row[r] in ceil(block.cards.length / 4): HorizontalLayout {
+                            spacing: 6px; alignment: start;
+                            for column[c] in min(4, block.cards.length - r * 4): Action {
+                                property <int> index: r * 4 + c;
+                                label: block.cards[index].title; label-limit: 116px;
+                                activated => { App.landing-open(b, index); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if !root.queue-view && !App.lite-lyrics-open && App.page == Page.settings: ScrollView {
+            VerticalLayout {
+            padding: 18px; spacing: 9px;
+            Label { text: "Настройки"; font-size: 26px; font-weight: 700; }
+            Rectangle {
+                height: 60px; border-radius: 10px; background: Colors.surface;
+                HorizontalLayout {
+                    padding: 10px; spacing: 10px;
+                    Label { text: "Качество воспроизведения"; font-size: 15px; font-weight: 600; horizontal-stretch: 1; }
+                    quality-selector := ComboBox {
+                        width: 180px; model: ["Высокое (до FLAC)", "Оптимальное", "Экономичное"];
+                        current-index: App.quality;
+                        selected(value) => { App.set-quality(self.current-index); }
+                    }
+                }
+            }
+            if !App.linux: Rectangle {
+                height: 60px; border-radius: 10px; background: Colors.surface;
+                HorizontalLayout {
+                    padding: 10px; spacing: 10px;
+                    VerticalLayout {
+                        horizontal-stretch: 1; alignment: center; spacing: 3px;
+                        Label { text: "Работать в фоне"; font-size: 15px; font-weight: 600; }
+                        Label { text: "При закрытии окно скрывается в область уведомлений"; color: Colors.quiet; font-size: 12px; }
+                    }
+                    CheckBox { checked: App.lite-background; accessible-label: "Работать в фоне"; toggled => { App.lite-toggle-background(); } }
+                }
+            }
+            Rectangle {
+                height: App.eq-on ? 252px : 60px; border-radius: 10px; background: Colors.surface;
+                VerticalLayout {
+                    padding: 10px; spacing: 8px;
+                    HorizontalLayout {
+                        height: 40px; spacing: 10px;
+                        Label { text: "Эквалайзер"; font-size: 15px; font-weight: 600; horizontal-stretch: 1; }
+                        if App.eq-on: ComboBox {
+                            width: 160px; model: App.eq-presets; current-index: App.eq-preset;
+                            accessible-label: "Предустановка эквалайзера";
+                            selected(value) => { App.eq-select-preset(self.current-index); }
+                        }
+                        CheckBox { checked: App.eq-on; accessible-label: "Эквалайзер"; toggled => { App.eq-toggle(); } }
+                    }
+                    if App.eq-on: HorizontalLayout {
+                        height: 122px; spacing: 3px;
+                        for frequency[i] in ["60", "170", "310", "600", "1k", "3k", "6k", "12k", "14k", "16k"]: VerticalLayout {
+                            horizontal-stretch: 1; spacing: 3px;
+                            Label { text: "\{App.eq-gains[i]}"; font-size: 11px; color: Colors.quiet; horizontal-alignment: center; }
+                            HorizontalLayout {
+                                alignment: center; vertical-stretch: 1;
+                                Slider {
+                                    orientation: Orientation.vertical; minimum: -12; maximum: 12; step: 0.5;
+                                    value: App.eq-gains[i]; changed(value) => { App.eq-set-band(i, value); }
+                                    accessible-label: "Полоса \{frequency} Гц";
+                                }
+                            }
+                            Label { text: frequency; horizontal-alignment: center; font-size: 12px; }
+                        }
+                    }
+                    if App.eq-on: HorizontalLayout {
+                        height: 48px; spacing: 10px;
+                        Label { text: "Предусиление"; color: Colors.quiet; }
+                        Slider { minimum: 0.5; maximum: 1.5; step: 0.05; value: App.eq-preamp; changed(value) => { App.eq-set-preamp(value); } accessible-label: "Предусиление"; }
+                        Label { text: "\{round(App.eq-preamp * 100)} %"; width: 52px; horizontal-alignment: right; }
+                    }
+                }
+            }
+            Rectangle {
+                height: 82px; border-radius: 10px; background: Colors.surface;
+                VerticalLayout {
+                    padding: 10px; alignment: center; spacing: 4px;
+                    Label { text: "Папка для скачивания"; font-size: 15px; font-weight: 600; }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Label { text: App.download-dir; horizontal-stretch: 1; color: Colors.quiet; }
+                        Action { label: "Выбрать папку"; icon: @image-url("fontawesome/folder-open.svg"); activated => { App.setting("download-dir"); } }
+                    }
+                }
+            }
+            Rectangle {
+                height: 56px; border-radius: 10px; background: Colors.surface;
+                HorizontalLayout {
+                    padding: 10px; spacing: 10px;
+                    VerticalLayout {
+                        horizontal-stretch: 1; alignment: center; spacing: 3px;
+                        Label { text: "Сохранять файл .lrc"; font-size: 15px; font-weight: 600; }
+                        Label { text: "Строки с отметками времени рядом с аудио"; color: Colors.quiet; font-size: 12px; }
+                    }
+                    CheckBox {
+                        checked: App.lite-download-lrc;
+                        accessible-label: "Сохранять файл .lrc";
+                        toggled => { App.lite-toggle-lrc(); }
+                    }
+                }
+            }
+            Rectangle {
+                height: 80px; border-radius: 10px; background: Colors.surface;
+                VerticalLayout {
+                    padding: 10px; spacing: 6px;
+                    HorizontalLayout {
+                        Label { text: "Плавный переход между треками"; font-size: 15px; font-weight: 600; horizontal-stretch: 1; }
+                        Label { text: App.lite-crossfade-seconds == 0 ? "Выключен" : "\{App.lite-crossfade-seconds} с"; color: Colors.accent; }
+                    }
+                    Slider {
+                        value: App.lite-crossfade-seconds; maximum: 12; step: 1;
+                        changed(value) => { App.lite-crossfade-change(value); }
+                        accessible-label: "Длительность плавного перехода";
+                    }
+                }
+            }
+            HorizontalLayout {
+                alignment: start;
+                Action { label: "Выйти из аккаунта"; icon: @image-url("fontawesome/right-from-bracket.svg"); activated => { root.confirm-logout = true; } }
+            }
+            Rectangle { vertical-stretch: 1; }
+            }
+        }
+
+        if App.lite-lyrics-open: LyricsPanel {}
+
+        if App.toast != "": Rectangle {
+            background: #254038; height: 32px;
+            Label {
+                x: 20px; width: parent.width - 40px; height: parent.height;
+                text: App.toast + (App.toast-title == "" ? "" : " " + App.toast-title + " " + App.toast-mid + " " + App.toast-link);
+                font-size: 12px; color: Colors.accent;
+            }
+        }
+
+        PlayerStrip {}
+        }
+    }
+
+    if !App.logged-out && App.fullscreen: ScreenPlayer {}
+    if App.logged-out: LoginPanel { width: 100%; height: 100%; }
+
+    if App.lite-track-context-open: Rectangle {
+        background: #000000a0;
+        TouchArea { clicked => { App.lite-track-context-open = false; } }
+        Rectangle {
+            width: 360px; height: 115px; background: Colors.surface;
+            border-radius: 12px; border-width: 1px; border-color: Colors.line;
+            TouchArea {}
+            VerticalLayout {
+                padding: 14px; spacing: 7px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Label { text: App.lite-track-context-title; horizontal-stretch: 1; font-weight: 700; }
+                    Action { label: "Закрыть"; icon: @image-url("fontawesome/xmark.svg"); icon-only: true; activated => { App.lite-track-context-open = false; } }
+                }
+                Action { label: "Моя волна по треку"; icon: @image-url("player-icons/my_wave.svg"); enabled: App.login != ""; activated => { App.lite-wave-by-track(); } }
+            }
+        }
+    }
+
+    if App.lite-download-open: Rectangle {
+        background: #000000a0;
+        TouchArea { clicked => { App.lite-download-open = false; } }
+        Rectangle {
+            width: 400px; height: 190px;
+            background: Colors.surface;
+            border-radius: 12px; border-width: 1px; border-color: Colors.line;
+            TouchArea {}
+            VerticalLayout {
+                padding: 18px; alignment: center; spacing: 10px;
+                Label { text: "Скачать трек"; font-size: 22px; font-weight: 700; }
+                Label { text: App.lite-download-title; font-size: 14px; color: Colors.quiet; }
+                HorizontalLayout {
+                    spacing: 8px; alignment: start;
+                    Action { label: "MP3"; icon: @image-url("fontawesome/download.svg"); strong: true; activated => { App.lite-download(false); } }
+                    Action { label: "FLAC"; icon: @image-url("fontawesome/download.svg"); activated => { App.lite-download(true); } }
+                    Action { label: "Отмена"; activated => { App.lite-download-open = false; } }
+                }
+                Label { text: App.lite-download-lrc ? "Сохранять .lrc, если есть синхронный текст" : "Сохранение .lrc выключено в настройках"; color: Colors.quiet; font-size: 12px; }
+            }
+        }
+    }
+
+    if root.confirm-logout: Rectangle {
+        background: #000000a0;
+        TouchArea { clicked => { root.confirm-logout = false; } }
+        Rectangle {
+            width: 360px; height: 145px;
+            border-radius: 12px; background: Colors.surface;
+            TouchArea {}
+            VerticalLayout {
+                padding: 18px; alignment: center; spacing: 12px;
+                Label { text: "Выйти из Яндекс Музыки?"; font-size: 19px; font-weight: 600; }
+                HorizontalLayout {
+                    alignment: end; spacing: 8px;
+                    Action { label: "Отмена"; activated => { root.confirm-logout = false; } }
+                    Action { label: "Выйти"; strong: true; activated => { root.confirm-logout = false; App.setting("logout"); } }
+                }
+            }
+        }
+    }
+
+    if App.menu-open: Rectangle {
+        background: #000000a0;
+        TouchArea { clicked => { App.menu-open = false; } }
+        Rectangle {
+            width: min(450px, parent.width - 48px);
+            height: min(360px, parent.height - 48px);
+            background: Colors.surface;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: Colors.line;
+            TouchArea {}
+            VerticalLayout {
+                padding: 18px; spacing: 8px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Label { text: "В плейлист"; font-size: 22px; font-weight: 700; horizontal-stretch: 1; }
+                    Action { label: "Закрыть"; activated => { App.menu-open = false; } }
+                }
+                if !App.lite-playlists-ready || App.menu-playlists.length == 0: Label {
+                    text: App.lite-playlists-ready ? "У вас пока нет своих плейлистов." : "Проверяем плейлисты…";
+                    color: Colors.quiet;
+                }
+                ListView {
+                    vertical-stretch: 1;
+                    for name[i] in App.menu-playlists: Action {
+                        label: (App.menu-playlist-has[i] ? "✓  " : "+  ") + name;
+                        enabled: App.lite-playlists-ready;
+                        activated => { App.menu-playlist(i); App.menu-open = false; }
+                    }
+                }
+            }
+        }
+    }
+    }
+
+    WindowBar { x: 0; y: 0; width: root.width; }
+}

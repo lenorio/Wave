@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="Wave Lite" Language="1033" Version="$(var.Version)"
+           Manufacturer="lenorio" UpgradeCode="ED87DC1A-D505-4317-B9C0-75174AA04AA0">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" Platform="x64" />
+    <MajorUpgrade Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="A newer version of Wave Lite is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/lenorio/Wave" />
+    <Property Id="ARPPRODUCTICON" Value="WaveLiteIcon" />
+    <Property Id="APPDIR" Secure="yes">
+      <RegistrySearch Id="SavedAppDir" Root="HKCU" Key="Software\WaveLite\Installer"
+                      Name="AppDir" Type="raw" Win64="yes" />
+    </Property>
+    <Property Id="WAVEMENU" Secure="yes">
+      <RegistrySearch Id="SavedMenuDir" Root="HKCU" Key="Software\WaveLite\Installer"
+                      Name="MenuDir" Type="raw" Win64="yes" />
+    </Property>
+    <Condition Message="Wave Lite supports installation for the current user only.">Installed OR NOT ALLUSERS</Condition>
+    <Icon Id="WaveLiteIcon" SourceFile="$(var.ProjectDir)\icons\app.ico" />
+    <UIRef Id="WixUI_Minimal" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+    <WixVariable Id="WixUICostingPopupOptOut" Value="1" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="APPDIR" Name="Wave Lite">
+          <Component Id="Application" Guid="285CC092-F935-4C5A-B9D2-BFD4AB6B665B" Win64="yes">
+            <File Id="WaveLiteExe" Name="Wave-Lite.exe" Source="$(var.AppExe)" />
+            <File Id="License" Name="LICENSE.txt" Source="$(var.ProjectDir)\LICENSE" />
+            <File Id="Readme" Name="README-Wave-Lite.md" Source="$(var.ProjectDir)\README-Wave-Lite.md" />
+            <RemoveFolder Id="RemoveAppDir" On="uninstall" />
+            <RegistryValue Root="HKCU" Key="Software\WaveLite\Installer"
+                           Name="AppDir" Type="string" Value="[APPDIR]" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="WAVEMENU" Name=".">
+          <Component Id="StartMenu" Guid="250BC337-6C0D-4560-B1DF-A516CD0C64CD" Win64="yes">
+            <Shortcut Id="WaveLiteShortcut" Name="Wave Lite" Target="[APPDIR]Wave-Lite.exe" WorkingDirectory="APPDIR"
+                      Icon="WaveLiteIcon">
+              <ShortcutProperty Key="System.AppUserModel.ID" Value="WaveLite.Player" />
+            </Shortcut>
+            <RemoveFolder Id="RemoveWaveMenu" On="uninstall" />
+            <RegistryValue Root="HKCU" Key="Software\WaveLite\Installer"
+                           Name="MenuDir" Type="string" Value="[WAVEMENU]" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="WaveLite" Title="Wave Lite" Level="1">
+      <ComponentRef Id="Application" />
+      <ComponentRef Id="StartMenu" />
+    </Feature>
+  </Product>
+</Wix>
