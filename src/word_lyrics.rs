@@ -8,32 +8,43 @@ pub struct TimedWord {
     pub byte_end: usize,
 }
 
-fn time(input: &str) -> Option<f32> {
-    let value = if let Some(v) = input.strip_suffix("ms") {
-        v.parse::<f32>().ok()? / 1_000.0
+fn parse_timestamp(input: &str) -> Option<f32> {
+    let seconds = if let Some(milliseconds) = input.strip_suffix("ms") {
+        milliseconds.parse::<f32>().ok()? / 1_000.0
     } else {
         let input = input.strip_suffix('s').unwrap_or(input);
-        input.split(':').try_fold(0_f32, |value, part| Some(value * 60.0 + part.parse::<f32>().ok()?))?
+        input.split(':').try_fold(0.0, |seconds, part| {
+            Some(seconds * 60.0 + part.parse::<f32>().ok()?)
+        })?
     };
-    (value.is_finite() && value >= 0.0).then_some(value)
+    (seconds.is_finite() && seconds >= 0.0).then_some(seconds)
 }
 
 pub fn enhanced_line(input: &str) -> (String, Vec<TimedWord>) {
     let input = input.trim();
-    let mut result = String::new();
+    let mut text = String::new();
     let mut words = Vec::new();
-    let mut from = None;
+    let mut word_start = None;
     let mut cursor = 0;
     for (open, _) in input.match_indices('<') {
-        if open < cursor { continue; }
-        let Some((stamp, rest)) = input[open + 1..].split_once('>') else { break };
-        let Some(at) = stamp.contains(':').then(|| time(stamp)).flatten() else { continue };
-        append(&mut result, &mut words, &input[cursor..open], from);
+        if open < cursor {
+            continue;
+        }
+        let Some((stamp, rest)) = input[open + 1..].split_once('>') else {
+            break;
+        };
+        if !stamp.contains(':') {
+            continue;
+        }
+        let Some(start) = parse_timestamp(stamp) else {
+            continue;
+        };
+        append(&mut text, &mut words, &input[cursor..open], word_start);
         cursor = input.len() - rest.len();
-        from = Some(at);
+        word_start = Some(start);
     }
-    append(&mut result, &mut words, &input[cursor..], from);
-    (result, words)
+    append(&mut text, &mut words, &input[cursor..], word_start);
+    (text, words)
 }
 
 fn append(text: &mut String, words: &mut Vec<TimedWord>, part: &str, from: Option<f32>) {
@@ -44,32 +55,42 @@ fn append(text: &mut String, words: &mut Vec<TimedWord>, part: &str, from: Optio
 }
 
 pub fn parse_ttml(input: &str) -> Option<Vec<SyncLine>> {
-    let doc = roxmltree::Document::parse(input).ok()?;
-    let mut result = Vec::new();
-    for line in doc.descendants().filter(|n| n.has_tag_name("p")) {
-        let Some(from) = line.attribute("begin").and_then(time) else { continue };
+    let document = roxmltree::Document::parse(input).ok()?;
+    let mut lines = Vec::new();
+    for paragraph in document.descendants().filter(|node| node.has_tag_name("p")) {
+        let Some(from) = paragraph.attribute("begin").and_then(parse_timestamp) else {
+            continue;
+        };
         let mut text = String::new();
         let mut words = Vec::new();
-        for part in line.children() {
+        for part in paragraph.children() {
             if part.is_text() {
                 append(&mut text, &mut words, part.text().unwrap_or_default(), None);
             } else if part.has_tag_name("span") {
-                if part.attributes().any(|a| a.name() == "role") { continue; }
-                let content = part.descendants().filter(|n| n.is_text()).filter_map(|n| n.text()).collect::<String>();
-                append(&mut text, &mut words, &content, part.attribute("begin").and_then(time));
+                if part.attributes().any(|attribute| attribute.name() == "role") {
+                    continue;
+                }
+                let content: String = part.descendants()
+                    .filter(|node| node.is_text())
+                    .filter_map(|node| node.text())
+                    .collect();
+                let start = part.attribute("begin").and_then(parse_timestamp);
+                append(&mut text, &mut words, &content, start);
             }
         }
         if !text.trim().is_empty() {
-            result.push(SyncLine { from, to: line.attribute("end").and_then(time), text, words });
+            let to = paragraph.attribute("end").and_then(parse_timestamp);
+            lines.push(SyncLine { from, to, text, words });
         }
     }
-    result.sort_by(|a, b| a.from.total_cmp(&b.from));
-    for i in 0..result.len().saturating_sub(1) {
-        if result[i].to.is_none() {
-            result[i].to = Some(result[i + 1].from);
+    lines.sort_by(|first, second| first.from.total_cmp(&second.from));
+    for index in 1..lines.len() {
+        let next_start = lines[index].from;
+        if lines[index - 1].to.is_none() {
+            lines[index - 1].to = Some(next_start);
         }
     }
-    result.iter().any(|line| line.words.len() > 1).then_some(result)
+    lines.iter().any(|line| line.words.len() > 1).then_some(lines)
 }
 
 pub fn fetch(track: &crate::api::Track) -> Option<Vec<SyncLine>> {

@@ -202,16 +202,21 @@ impl Player {
 
     /// Сразу запоминаем выбранное время, иначе бегунок на миг вернётся к старой позиции.
     pub fn seek(&self, seconds: f32) -> Option<f32> {
-        let mut s = self.shared.lock().unwrap();
-        if !seconds.is_finite() || s.loading || s.track.is_none() || s.duration <= 0.0 {
+        let mut state = self.shared.lock().unwrap();
+        if !seconds.is_finite() || state.loading || state.track.is_none() || state.duration <= 0.0 {
             return None;
         }
-        let seconds = seconds.clamp(0.0, s.duration);
-        let request = s.seek_request.wrapping_add(1);
-        self.tx.send(Msg::Seek { seconds, track_generation: s.track_generation, request }).ok()?;
-        s.seek_request = request;
-        s.position = seconds;
-        Some(seconds)
+        let position = seconds.clamp(0.0, state.duration);
+        let request = state.seek_request.wrapping_add(1);
+        let command = Msg::Seek {
+            seconds: position,
+            track_generation: state.track_generation,
+            request,
+        };
+        self.tx.send(command).ok()?;
+        state.seek_request = request;
+        state.position = position;
+        Some(position)
     }
 
     pub fn state(&self) -> Shared {

@@ -10,6 +10,7 @@ mod landing_ui;
 mod playlist_cards;
 mod track_about;
 mod track_card;
+mod wave;
 mod wheel;
 
 use crate::save::{file_name_max, save_track, saved_already};
@@ -20,6 +21,7 @@ use crate::net::{tracks_word, Data, ListData, Net};
 use crate::player::{After, Cmd, ListKind, Loudness, Player, Repeat, Source, Status};
 use crate::sys;
 use covers::CoverModel;
+use wave::{is_activity, TuningGroup};
 use slint::winit_030::{winit, WinitWindowAccessor};
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
@@ -139,7 +141,7 @@ struct State {
     /// Анимация пятна: таймер есть, только пока волна играет на экране.
     trailer: Option<Trailer>,
     /// Настройки «Моей волны» с сервера, выбранный вариант в каждой группе и картинки вариантов.
-    wave_tune: Vec<(crate::api::WaveSettingGroup, usize, Vec<Image>)>,
+    wave_tune: Vec<TuningGroup>,
     /// Аккаунт и ключ списка, для которого можно отменить загрузку.
     download: Option<ListDownload>,
     single_download_target: Option<Track>,
@@ -223,13 +225,6 @@ use crate::net::group_digits;
 
 fn matches_track_filter(t: &Track, query: &str) -> bool {
     query.is_empty() || t.title.to_lowercase().contains(query) || t.artists.to_lowercase().contains(query)
-}
-
-/// В группе настроек волны ничего не выбрано (у «Под занятие» нет варианта «Любое»).
-const NOTHING: usize = usize::MAX;
-
-fn is_activity(seed: &str) -> bool {
-    seed.starts_with("activity:")
 }
 
 /// Волну можно закрепить и лайкнуть (`isLikeEnabled` оригинала, `1775`): сид не «Моя волна»,
@@ -1377,111 +1372,7 @@ impl Ctx {
         self.start();
     }
 
-    /// Панель настроек «Моей волны»: варианты приходят с сервера, выбранные — из последней волны
-    /// в любом клиенте.
-    fn open_wave_settings(self: &Rc<Self>) {
-        let (net, request, settings) = {
-            let mut state = self.st.borrow_mut();
-            let Some(net) = state.net.clone() else { return };
-            state.wave_settings_request = state.wave_settings_request.wrapping_add(1);
-            (net, state.wave_settings_request, state.tune_seeds.clone())
-        };
-        let ui = self.ui();
-        let app = ui.global::<App>();
-        app.set_wave_settings_open(true);
-        app.set_lite_wave_loading(true);
-        app.set_lite_wave_error(false);
-        let activity = self.player.state().source.station().filter(|s| is_activity(s)).map(String::from);
-        std::thread::spawn(move || {
-            let groups = net.api.wave_setting_groups();
-            let mut current = if settings.is_empty() { net.api.wave_settings() } else { settings };
-            current.extend(activity);
-            let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
-                if c.st.borrow().wave_settings_request != request { return; }
-                let ui = c.ui();
-                let app = ui.global::<App>();
-                app.set_lite_wave_loading(false);
-                match groups {
-                    Ok(groups) => c.set_wave_settings(groups, &current),
-                    Err(e) => {
-                        log(format!("Настройка Моей волны: {e}"));
-                        app.set_lite_wave_error(true);
-                    }
-                }
-            }));
-        });
-    }
 
-    fn reset_wave_tuning(self: &Rc<Self>) {
-        {
-            let mut state = self.st.borrow_mut();
-            state.trailer = None;
-            state.tune_seeds.clear();
-            for (group, chosen, _) in &mut state.wave_tune {
-                *chosen = group.options.iter().position(|option| option.any).unwrap_or(NOTHING);
-            }
-        }
-        self.show_wave_settings();
-        self.player.send(Cmd::TuneWave(Vec::new()));
-        self.start();
-    }
-
-    fn set_wave_settings(self: &Rc<Self>, groups: Vec<crate::api::WaveSettingGroup>, current: &[String]) {
-        let tune: Vec<_> = groups
-            .into_iter()
-            .filter(|g| !g.options.is_empty())
-            .map(|g| {
-                let activities = g.options.iter().any(|o| is_activity(&o.seed));
-                let chosen = g
-                    .options
-                    .iter()
-                    .position(|o| current.contains(&o.seed))
-                    .or_else(|| g.options.iter().position(|o| o.any))
-                    .unwrap_or(if activities { NOTHING } else { 0 });
-                let images = vec![Image::default(); g.options.len()];
-                (g, chosen, images)
-            })
-            .collect();
-        let urls: Vec<(usize, usize, String)> = tune
-            .iter()
-            .enumerate()
-            .flat_map(|(gi, (g, _, _))| g.options.iter().enumerate().filter_map(move |(oi, o)| Some((gi, oi, o.image.clone()?))))
-            .collect();
-        self.st.borrow_mut().wave_tune = tune;
-        self.show_wave_settings();
-        for (gi, oi, url) in urls {
-            self.images.get(&url, 48, move |img| {
-                with_ctx(|c| {
-                    if let Some(slot) = c.st.borrow_mut().wave_tune.get_mut(gi).and_then(|e| e.2.get_mut(oi)) {
-                        *slot = img.clone();
-                    }
-                    c.show_wave_settings();
-                })
-            });
-        }
-    }
-
-    fn show_wave_settings(&self) {
-        let Some(ui) = self.ui.upgrade() else { return };
-        let groups: Vec<WaveSettingGroup> = self
-            .st
-            .borrow()
-            .wave_tune
-            .iter()
-            .map(|(g, chosen, images)| WaveSettingGroup {
-                name: g.name.as_str().into(),
-                options: ModelRc::new(VecModel::from(
-                    g.options
-                        .iter()
-                        .zip(images)
-                        .enumerate()
-                        .map(|(i, (o, image))| WaveOption { name: o.name.as_str().into(), image: image.clone(), selected: i == *chosen })
-                        .collect::<Vec<_>>(),
-                )),
-            })
-            .collect();
-        ui.global::<App>().set_wave_settings(ModelRc::new(VecModel::from(groups)));
-    }
 
     /// Пользователь что-то включил: показать плеер и снять с паузы.
     fn start(self: &Rc<Self>) {
@@ -1491,117 +1382,7 @@ impl Ctx {
         self.sync_player();
     }
 
-    fn set_wheel(self: &Rc<Self>, items: Vec<crate::api::WheelItem>) {
-        if self.st.borrow().wheel == items { return; }
-        let model = Rc::new(VecModel::from(
-            items
-                .iter()
-                .map(|w| WheelEntry {
-                    name: w.name.clone().into(),
-                    description: w.description.clone().into(),
-                    cover: Image::default(),
-                    round: w.round,
-                    control_accent: w.control_accent,
-                })
-                .collect::<Vec<_>>(),
-        ));
-        self.ui().global::<App>().set_wheel(ModelRc::from(model.clone()));
-        for (i, w) in items.iter().enumerate() {
-            self.load_cover(&model, i, w.cover.as_deref(), 80.0, |r, img| r.cover = img);
-        }
-        self.st.borrow_mut().wheel = items;
-    }
 
-    fn load_vibes(self: &Rc<Self>) {
-        let source = self.player.state().source;
-        let seeds = match &source {
-            Source::Wave => std::iter::once(crate::api::WAVE.to_string()).chain(self.st.borrow().tune_seeds.iter().cloned()).collect(),
-            Source::Seed { station, .. } => std::iter::once(station.clone()).chain(self.st.borrow().tune_seeds.iter().cloned()).collect(),
-            Source::List { .. } => Vec::new(),
-        };
-        let (net, request, cached) = {
-            let mut state = self.st.borrow_mut();
-            let Some(net) = state.net.clone() else { return };
-            state.vibes_request = state.vibes_request.wrapping_add(1);
-            (net, state.vibes_request, state.vibes_cache.get(&seeds).cloned())
-        };
-        let ui = self.ui();
-        let app = ui.global::<App>();
-        app.set_lite_vibes_loading(cached.is_none());
-        app.set_lite_vibes_error(false);
-        if let Some((checked, items)) = cached {
-            self.set_wheel(items);
-            if checked.elapsed() < Duration::from_secs(300) { return; }
-        } else {
-            self.set_wheel(Vec::new());
-        }
-        std::thread::spawn(move || {
-            let wheel = net.api.wheel(&seeds);
-            let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
-                if c.st.borrow().vibes_request != request { return; }
-                let ui = c.ui();
-                let app = ui.global::<App>();
-                app.set_lite_vibes_loading(false);
-                match wheel {
-                    Ok(items) => {
-                        let mut state = c.st.borrow_mut();
-                        if state.vibes_cache.len() >= 12 { state.vibes_cache.clear(); }
-                        state.vibes_cache.insert(seeds, (Instant::now(), items.clone()));
-                        drop(state);
-                        c.set_wheel(items);
-                    }
-                    Err(e) => {
-                        log(format!("Вайбы: {e}"));
-                        app.set_lite_vibes_error(true);
-                    }
-                }
-            }));
-        });
-    }
-
-    fn play_wheel(self: &Rc<Self>, i: usize) {
-        let Some(w) = self.st.borrow().wheel.get(i).cloned() else { return };
-        let name = w.name.to_lowercase();
-        if name.contains("назад к привычному") {
-            self.restore_familiar_wave();
-            return;
-        }
-        if name.contains("встряхнуть") {
-            let mut state = self.st.borrow_mut();
-            let previous = self.player.state().source;
-            let previous = if previous.station().is_some() { previous } else { Source::Wave };
-            let settings = state.tune_seeds.clone();
-            state.wave_before_shake.get_or_insert((previous, settings));
-            self.ui().global::<App>().set_lite_shaken_wave(true);
-        } else {
-            self.st.borrow_mut().wave_before_shake = None;
-            self.ui().global::<App>().set_lite_shaken_wave(false);
-        }
-        let extras: Vec<String> = w.seeds.iter().skip(1).cloned().collect();
-        let station = w.station().unwrap_or_else(|| crate::api::WAVE.to_string());
-        self.st.borrow_mut().tune_seeds = extras.clone();
-        let source = if station == crate::api::WAVE && extras.is_empty() {
-            Source::Wave
-        } else {
-            Source::Seed { station, header: "Моя волна".into(), title: w.name }
-        };
-        self.player.send(Cmd::Vibe { source, extra_seeds: extras });
-        self.start();
-    }
-
-    fn restore_familiar_wave(self: &Rc<Self>) {
-        let (source, seeds) = self.st.borrow_mut().wave_before_shake.take().unwrap_or_default();
-        let ui = self.ui();
-        let app = ui.global::<App>();
-        app.set_lite_shaken_wave(false);
-        let mut state = self.st.borrow_mut();
-        let cache_key = source.station().into_iter().map(str::to_owned).chain(seeds.iter().cloned()).collect::<Vec<_>>();
-        state.vibes_cache.remove(&cache_key);
-        state.tune_seeds = seeds.clone();
-        drop(state);
-        self.player.send(Cmd::Vibe { source, extra_seeds: seeds });
-        self.start();
-    }
 
     fn open_pin(self: &Rc<Self>, i: usize) {
         let Some(pin) = self.st.borrow().pins.get(i).cloned() else { return };
@@ -5888,47 +5669,7 @@ fn register_extra(app: &App) {
             }
         })
     });
-    app.on_tune_wave(|group, option| {
-        with_ctx(|c| {
-            let (settings, activity) = {
-                let mut st = c.st.borrow_mut();
-                let Some(entry) = st.wave_tune.get_mut(group.max(0) as usize) else { return };
-                let option = (option.max(0) as usize).min(entry.0.options.len().saturating_sub(1));
-                let picked = entry.0.options[option].clone();
-                // Занятие — отдельная волна: повторное нажатие возвращает к настроенной «Моей волне».
-                let activity = if is_activity(&picked.seed) {
-                    entry.1 = if entry.1 == option { NOTHING } else { option };
-                    (entry.1 == option).then_some(picked)
-                } else {
-                    entry.1 = option;
-                    for (g, chosen, _) in st.wave_tune.iter_mut() {
-                        if g.options.iter().any(|o| is_activity(&o.seed)) {
-                            *chosen = NOTHING;
-                        }
-                    }
-                    None
-                };
-                let settings: Vec<String> = st
-                    .wave_tune
-                    .iter()
-                    .filter_map(|(g, chosen, _)| g.options.get(*chosen))
-                    .filter(|o| !o.any && !is_activity(&o.seed))
-                    .map(|o| o.seed.clone())
-                    .collect();
-                (settings, activity)
-            };
-            c.show_wave_settings();
-            c.st.borrow_mut().trailer = None;
-            match activity {
-                Some(a) => c.player.send(Cmd::Wave(Source::Seed { station: a.seed, header: "Моя волна".into(), title: a.name })),
-                None => {
-                    c.st.borrow_mut().tune_seeds = settings.clone();
-                    c.player.send(Cmd::TuneWave(settings));
-                }
-            }
-            c.start();
-        })
-    });
+    app.on_tune_wave(|group, option| with_ctx(|cx| cx.tune_wave(group, option)));
     app.on_wave_menu_action(|action| with_ctx(|c| c.wave_menu_action(&action)));
     app.on_reset_wave(|| {
         with_ctx(|c| {
