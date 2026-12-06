@@ -2,7 +2,7 @@ param(
     [Parameter(Mandatory)][string]$WixBin,
     [Parameter(Mandatory)][string]$AppExe,
     [Parameter(Mandatory)][string]$OutputDir,
-    [string]$Version = '1.1.11'
+    [string]$Version = '1.1.12'
 )
 
 $ErrorActionPreference = 'Stop'

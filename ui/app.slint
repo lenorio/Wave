@@ -1120,6 +1120,9 @@ export component AppWindow inherits Window {
                 text: App.lite-search-pending || App.results-loading ? "Ищем…" : App.lite-search-failed ? "Поиск недоступен. Нажмите «Найти», чтобы повторить." : "Ничего не найдено";
                 color: Colors.quiet;
             }
+            if App.search-text != "" && (App.lite-search-pending || App.results-loading || App.lite-search-failed): Rectangle {
+                vertical-stretch: 1;
+            }
             if App.search-text == "": HorizontalLayout {
                 alignment: start; spacing: 8px;
                 Action { label: "Популярное"; selected: App.search-tab == 0; activated => { App.search-tab = 0; } }

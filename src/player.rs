@@ -532,6 +532,7 @@ struct Engine {
     source: Source,
     list: Option<ListPlay>,
     queue: VecDeque<Track>,
+    removed_from_wave: HashSet<String>,
     /// Сколько треков в начале очереди вернулось туда по «назад»: пропуск в волне их не сбрасывает.
     returned: usize,
     history: Vec<Track>,
@@ -637,6 +638,7 @@ impl Engine {
             source: Source::Wave,
             list: None,
             queue: VecDeque::new(),
+            removed_from_wave: HashSet::new(),
             returned: 0,
             history: Vec::new(),
             current: None,
@@ -1091,6 +1093,7 @@ impl Engine {
     fn clear_queue(&mut self) {
         self.flush_feedback();
         self.queue.clear();
+        self.removed_from_wave.clear();
         self.returned = 0;
         self.prefetch = None;
         self.prefetching = None;
@@ -1536,11 +1539,13 @@ impl Engine {
                 if index < self.returned {
                     self.returned -= 1;
                 }
-                // Это рабочая копия списка для повтора и сортировки. Плейлист на сервисе хранится отдельно.
                 if let Some(list) = &mut self.list {
                     if let Some(index) = list.all.iter().rposition(|track| track.matches_queue_entry(&removed)) {
                         list.all.remove(index);
                     }
+                } else if self.source.station().is_some() {
+                    // Следующий пакет волны может снова предложить тот же трек.
+                    self.removed_from_wave.insert(removed.id);
                 }
                 if index == 0 {
                     self.prefetch = None;
@@ -1724,7 +1729,7 @@ impl Engine {
     }
 
     fn fetch_batch_with(&mut self, replace: bool) {
-        if self.fetching || self.list.is_some() {
+        if self.fetching || self.list.is_some() || self.retry_at.is_some_and(|at| Instant::now() < at) {
             return;
         }
         let Some(station) = self.source.station().map(String::from) else { return };
@@ -1777,15 +1782,19 @@ impl Engine {
             self.returned = 0;
             self.prefetch = None;
         }
-        // Пакет берётся как есть, как у оригинала: сервер сам решает, что повторить.
-        // Убираем только то, что уже стоит в очереди или играет, и 18+, если их выключили.
         let queued = |t: &Track| {
             self.queue.iter().any(|q| q.id == t.id) || (!replace && self.current.as_ref().is_some_and(|c| c.id == t.id))
         };
-        let no_explicit = !crate::api::allow_explicit();
-        let tracks: Vec<Track> =
-            b.tracks.iter().filter(|t| !queued(t) && !(no_explicit && t.explicit)).cloned().collect();
+        let allow_explicit = crate::api::allow_explicit();
+        let tracks: Vec<_> = b
+            .tracks
+            .into_iter()
+            .filter(|t| !self.removed_from_wave.contains(&t.id) && !queued(t) && (allow_explicit || !t.explicit))
+            .collect();
         self.queue.extend(tracks);
+        if self.queue.is_empty() {
+            self.retry_at = Some(Instant::now() + Duration::from_secs(5));
+        }
         if replace {
             self.advance(End::Restart);
         } else if self.current.is_none() {
@@ -2345,6 +2354,35 @@ mod tests {
         assert_eq!(engine.returned, 0);
         assert_eq!(engine.queue.front().unwrap().id, "3");
         assert_eq!(engine.list.as_ref().unwrap().all.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["1", "3"]);
+    }
+
+    #[test]
+    fn wave_refill_does_not_restore_removed_tracks_after_skip() {
+        let mut engine =
+            Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+        let track = |id| {
+            let mut track = crate::api::parse_track(&serde_json::json!({"id": id, "title": "test"})).unwrap();
+            track.batch_id = "batch".into();
+            track
+        };
+        engine.session = "wave".into();
+        engine.current = Some(track(1));
+        engine.queue.extend([track(2), track(3)]);
+        engine.cmd(Cmd::RemoveQueued { index: 0, id: "2".into() });
+        engine.advance(End::Skip);
+
+        let batch = |tracks| Batch { tracks, liked: vec![], batch_id: "batch".into(), session: "wave".into() };
+        engine.on_batch(batch(vec![track(2)]), false);
+        assert_eq!(engine.current.as_ref().unwrap().id, "3");
+        assert!(engine.queue.is_empty());
+        assert!(engine.retry_at.is_some());
+
+        engine.on_batch(batch(vec![track(2), track(4)]), false);
+        assert_eq!(engine.queue.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["4"]);
+
+        engine.start_wave(Source::Wave, false);
+        engine.on_batch(batch(vec![track(2)]), true);
+        assert_eq!(engine.current.as_ref().unwrap().id, "2");
     }
 
     #[test]
