@@ -1,8 +1,9 @@
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use slint::{ComponentHandle, Image, ModelRc, VecModel};
+use slint::{ComponentHandle, Image, Model, ModelRc, VecModel};
 
 use crate::api::{self, WheelItem, WAVE};
 use crate::config::log;
@@ -12,6 +13,90 @@ use super::{with_context, App, AppContext, WaveOption, WaveSettingGroup, WheelEn
 
 const RECOMMENDATION_TTL: Duration = Duration::from_secs(300);
 const MAX_CACHED_WHEELS: usize = 12;
+
+const VIBE_ARTWORK: [(&str, &str, &[u8]); 16] = [
+    ("вечериниться", "activity:party", include_bytes!("../../ui/vibe-icons/01.svg")),
+    ("назад к привычному", "user:onyourwave", include_bytes!("../../ui/vibe-icons/02.svg")),
+    ("сон зовёт", "activity:fall-asleep", include_bytes!("../../ui/vibe-icons/03.svg")),
+    ("тут русский рэп", "genre:rap", include_bytes!("../../ui/vibe-icons/04.svg")),
+    ("тренироваться в ритме", "activity:workout", include_bytes!("../../ui/vibe-icons/05.svg")),
+    ("сбегаю от грустных мыслей в сон", "", include_bytes!("../../ui/vibe-icons/06.svg")),
+    ("встряхнуть мою волну", "diversity:reshuffle", include_bytes!("../../ui/vibe-icons/07.svg")),
+    ("прожить эту грусть", "", include_bytes!("../../ui/vibe-icons/08.svg")),
+    ("музыка эпохи барокко без слов", "", include_bytes!("../../ui/vibe-icons/09.svg")),
+    ("радостно на душе", "", include_bytes!("../../ui/vibe-icons/10.svg")),
+    ("сохранять спокойствие", "mood:calm", include_bytes!("../../ui/vibe-icons/11.svg")),
+    ("пауэр-поп", "", include_bytes!("../../ui/vibe-icons/12.svg")),
+    ("добавить энергии", "mood:energetic", include_bytes!("../../ui/vibe-icons/13.svg")),
+    ("самба, и ноги сами", "", include_bytes!("../../ui/vibe-icons/14.svg")),
+    ("блюз восточного побережья", "", include_bytes!("../../ui/vibe-icons/15.svg")),
+    ("поднимаю настроение спортом", "", include_bytes!("../../ui/vibe-icons/16.svg")),
+];
+
+fn vibe_icon(item: &WheelItem) -> Option<usize> {
+    let title = item.name.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ");
+    VIBE_ARTWORK.iter().position(|(name, _, _)| *name == title).or_else(|| {
+        VIBE_ARTWORK.iter().position(|(_, seed, _)| match *seed {
+            "" => false,
+            "genre:rap" => {
+                item.seeds.iter().any(|s| s == "genre:rap") && item.seeds.iter().any(|s| s == "local-language:russian")
+            }
+            "diversity:reshuffle" => item.seeds.iter().any(|s| s.starts_with("diversity:reshuffle_")),
+            _ => item.seeds.iter().any(|s| s == *seed),
+        })
+    })
+}
+
+fn cover_key(uri: &str) -> &str {
+    let path = uri.split(['?', '#']).next().unwrap_or(uri);
+    let path = path.trim_start_matches("https://").trim_start_matches("http://");
+    if let Some((key, size)) = path.rsplit_once('/') {
+        let dimensions =
+            size.split_once('x').is_some_and(|(w, h)| w.parse::<u32>().is_ok() && h.parse::<u32>().is_ok());
+        if matches!(size, "%%" | "orig") || dimensions {
+            return key;
+        }
+    }
+    path
+}
+
+fn vibe_icons_by_cover<'a>(items: impl Iterator<Item = &'a WheelItem>) -> HashMap<String, usize> {
+    let mut icons = HashMap::new();
+    for item in items {
+        if let (Some(cover), Some(icon)) = (&item.cover, vibe_icon(item)) {
+            let existing = icons.entry(cover_key(cover).to_owned()).or_insert(icon);
+            *existing = (*existing).min(icon);
+        }
+    }
+    icons
+}
+
+fn wheel_symbol(item: &WheelItem, known_covers: &HashMap<String, usize>) -> Option<usize> {
+    item.cover.as_deref().and_then(|cover| known_covers.get(cover_key(cover)).copied()).or_else(|| vibe_icon(item))
+}
+
+#[test]
+fn wheel_reuses_local_artwork_for_renamed_cards_and_shared_covers() {
+    let card = |name: &str, seeds: &[&str], cover: &str| WheelItem {
+        name: name.into(),
+        description: String::new(),
+        cover: Some(cover.into()),
+        round: false,
+        control_accent: false,
+        seeds: seeds.iter().map(|seed| (*seed).into()).collect(),
+        color: None,
+    };
+    let party = card("Веселюсь на вечеринке под лучшие треки", &["mood:happy", "activity:party"], "host/party/%%");
+    let alias = card("Потанцевать", &[], "https://host/party/600x600");
+    let unrelated = card("Другой вайб", &[], "https://host/other/600x600");
+    let icons = vibe_icons_by_cover([&party, &alias, &unrelated].into_iter());
+
+    assert_eq!(vibe_icon(&party), Some(0));
+    assert_eq!(wheel_symbol(&alias, &icons), wheel_symbol(&party, &icons));
+    assert_eq!(wheel_symbol(&unrelated, &icons), None);
+    let shake = card("Перемешать рекомендации", &["diversity:reshuffle_123"], "host/shake/%%");
+    assert_eq!(vibe_icon(&shake), Some(6));
+}
 
 pub(super) struct TuningGroup {
     group: api::WaveSettingGroup,
@@ -149,9 +234,14 @@ impl AppContext {
     }
 
     pub(super) fn set_wheel(self: &Rc<Self>, items: Vec<WheelItem>) {
-        if self.state.borrow().wheel == items {
-            return;
-        }
+        let known_covers = {
+            let state = self.state.borrow();
+            if state.wheel == items {
+                return;
+            }
+            let cached = state.vibes_cache.values().flat_map(|(_, items)| items);
+            vibe_icons_by_cover(items.iter().chain(&state.wheel).chain(cached))
+        };
         let model = Rc::new(VecModel::from(
             items
                 .iter()
@@ -159,6 +249,9 @@ impl AppContext {
                     name: item.name.clone().into(),
                     description: item.description.clone().into(),
                     cover: Image::default(),
+                    symbol: wheel_symbol(item, &known_covers)
+                        .and_then(|icon| Image::load_from_svg_data(VIBE_ARTWORK[icon].2).ok())
+                        .unwrap_or_default(),
                     round: item.round,
                     control_accent: item.control_accent,
                 })
@@ -166,7 +259,9 @@ impl AppContext {
         ));
         self.ui().global::<App>().set_wheel(ModelRc::from(model.clone()));
         for (index, item) in items.iter().enumerate() {
-            self.load_cover(&model, index, item.cover.as_deref(), 80.0, |row, image| row.cover = image);
+            if model.row_data(index).is_some_and(|row| row.symbol.size().width == 0) {
+                self.load_cover(&model, index, item.cover.as_deref(), 80.0, |row, image| row.cover = image);
+            }
         }
         self.state.borrow_mut().wheel = items;
     }

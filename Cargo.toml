@@ -1,6 +1,6 @@
 [package]
 name = "yamusic-rs"
-version = "1.1.12"
+version = "1.1.17"
 edition = "2021"
 rust-version = "1.95"
 license = "GPL-3.0-only"
@@ -17,6 +17,7 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking", 
 tungstenite = { version = "0.26", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tiny_http = "0.12"
 md-5 = "0.10"
 hmac = "0.12"
 sha2 = "0.10"

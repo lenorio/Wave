@@ -1,38 +1,47 @@
-# Wave Lite for Windows
+# Wave Lite для Windows
 
-Build from upstream yamusic-rs 1.1.11, revision 37a80265ed97882fc69341068c4f314f9a8f3a63.
-Upstream source and copyright holders are listed at https://github.com/SpolzerMod/yamusic-rs.
-Wave Lite adds a separate Slint interface, Windows taskbar controls, manual OAuth entry, explicit audio format selection, and optional timed-text files.
+Обзор функций и скриншоты находятся в [основном README](https://github.com/lenorio/Wave).
 
-## Start
+## Сборка Windows x64
 
-Run Wave-Lite.exe on 64-bit Windows. Paste a Yandex Music OAuth token with Ctrl+V or the Вставить button, or select the device-code option. The app uses the account, permissions, and subscription associated with the selected login method. Windows stores the token via DPAPI in this client's profile under %APPDATA%/WaveLite. Signing out clears an imported token from this profile while retaining its server-side validity.
-
-Start Wave Lite from the Windows Start menu after the first launch. Use the expand button to enter the player view inside the current window and the exit button in the player view to return. The player view offers lyrics when available and a queue panel. Use the cross at the end of a queue row to remove a waiting track. Windows system media controls use the same Wave Lite identity as the shortcut. The taskbar preview includes a like button.
-
-Use the player or row download button to select MP3 or FLAC. The settings page controls the destination and whether to write an LRC alongside audio when synchronized lyrics are available. FLAC is saved only when a lossless source is supplied.
-
-The lyrics panel fetches Yandex Music LRC or plain text by Track ID. The session cache holds the returned content. When a signed document URL is rejected, the client requests a fresh link. If Yandex provides timed lines without word marks, opening the panel may request word timing from [Better Lyrics](https://docs.betterlyrics.org/reference/get-lyrics) using the song title, artist, album and duration. Only matching lines receive the extra marks, and their original text and line timing are preserved. Yandex credentials are never sent to Better Lyrics.
-
-Right-click a track or use its three-dot button to start My Wave from that track. Use the My Wave page for available vibes and recommendation filters. Settings include playback quality, crossfade duration, a ten-band equalizer and whether closing the window keeps the app in the notification area.
-
-If the current Windows user has the supplied YandexBrandbook font files in Documents/Графика и 3D/font/YandexBrandbook, the app reads them at startup. Otherwise it uses Segoe UI. This archive contains no copies of those fonts.
-
-## Build on Windows
-
-Install Rust 1.95 or newer with the x86_64-pc-windows-msvc toolchain and Visual Studio C++ Build Tools with a Windows SDK.
+Понадобятся Rust 1.95 или новее с целью `x86_64-pc-windows-msvc`, Visual Studio C++ Build Tools, Windows SDK и WiX 3.14 для MSI.
 
 ```powershell
-cargo build --bin yamusic-rs --release --locked --config profile.release.lto=false --config profile.release.codegen-units=16
-Copy-Item target/release/yamusic-rs.exe Wave-Lite.exe
+cargo test --locked --release --config profile.release.lto=false --config profile.release.codegen-units=16
+cargo build --locked --release --config profile.release.lto=false --config profile.release.codegen-units=16
+$manifest = cargo metadata --no-deps --format-version 1 | ConvertFrom-Json
+$app = $manifest.packages.targets | Where-Object { $_.kind -contains 'bin' } | Select-Object -First 1
+./packaging/windows/build-msi.ps1 -WixBin C:\path\to\wix -AppExe "target/release/$($app.name).exe" -OutputDir dist
 ```
 
-To package the Windows x64 build as a per-user MSI, use the WiX Toolset 3.14 binaries:
+Готовый MSI находится в `dist`. Он устанавливает Wave Lite для текущего пользователя и добавляет ярлык в меню «Пуск».
+
+## Подключение MCP
+
+Включите сервер в **Настройки → ИИ-диджей**. Для HTTP-клиента укажите `http://127.0.0.1:17328/mcp` и транспорт **Streamable HTTP**. Пример для локальных CLI:
 
 ```powershell
-./packaging/windows/build-msi.ps1 -WixBin C:\path\to\wix -AppExe target/release/yamusic-rs.exe -OutputDir dist
+codex mcp add wave-lite --url http://127.0.0.1:17328/mcp
+claude mcp add --transport http wave-lite http://127.0.0.1:17328/mcp
 ```
 
-Wave Lite and the upstream Rust code are licensed under GPL 3.0 only. See LICENSE. The included Font Awesome Free 6.7.2 icons are by Fonticons, Inc. under CC BY 4.0. See ui/fontawesome/LICENSE.txt.
+Пример конфигурации для клиента с `mcpServers` и stdio. Замените путь, если MSI установлен в другой каталог.
 
-The SVG files in ui/player-icons and ui/vibe-icons were supplied by the user. The icons in ui/fontawesome are from Font Awesome Free.
+```json
+{
+  "mcpServers": {
+    "wave-lite": {
+      "command": "C:\\Users\\YOUR_NAME\\AppData\\Local\\Wave Lite\\Wave-Lite.exe",
+      "args": ["--mcp-stdio"]
+    }
+  }
+}
+```
+
+Сервер предоставляет `wave_status`, `search_tracks`, `enqueue_track`, `playback` и `start_wave`. Вызов `start_wave` заменяет текущую очередь. Команды доступны локальным процессам, пока переключатель MCP включён. Для поиска и воспроизведения используется аккаунт, в который уже выполнен вход в Wave Lite.
+
+## Данные и ресурсы
+
+- Настройки находятся в `%APPDATA%\WaveLite`. Windows защищает сохранённые токены с помощью DPAPI.
+- Если сервис вернул LRC без отметок для отдельных слов, Wave Lite может запросить их у [Better Lyrics](https://docs.betterlyrics.org/reference/get-lyrics) по названию трека, исполнителю, альбому и длительности. Учётные данные Яндекса в запрос не входят.
+- Код Wave Lite распространяется по GPL-3.0-only. Иконки нижней панели предоставлены в архиве с ресурсами. Источник указан в архиве как [спрайт Яндекс Музыки](https://music.yandex.ru/music-spa/icons/sprite.svg). Иконки Font Awesome Free 6.7.2 принадлежат Fonticons, Inc. и распространяются по CC BY 4.0, см. `ui/fontawesome/LICENSE.txt`.

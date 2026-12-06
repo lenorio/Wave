@@ -4,7 +4,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 // Match WindowBar in ui/app.slint. Leave button hit testing to Slint.
 const CAPTION_HEIGHT: f64 = 34.0;
-const CAPTION_BUTTONS_WIDTH: f64 = 102.0;
+const CAPTION_BUTTONS_WIDTH: f64 = 144.0;
 const RESIZE_EDGE: f64 = 6.0;
 
 pub fn install(hwnd: HWND) {

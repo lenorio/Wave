@@ -100,6 +100,14 @@ impl Buf {
         self.state.lock().unwrap().done
     }
 
+    pub fn buffered_fraction(&self) -> f32 {
+        let state = self.state.lock().unwrap();
+        if state.done && state.err.is_none() {
+            return 1.0;
+        }
+        state.len.filter(|len| *len > 0).map_or(0.0, |len| (state.downloaded as f32 / len as f32).min(1.0))
+    }
+
     /// Ждёт, пока придёт больше `pos` байтов или загрузка закончится.
     fn wait_past(&self, pos: u64) -> io::Result<MutexGuard<'_, State>> {
         let mut state = self.state.lock().unwrap();

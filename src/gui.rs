@@ -18,7 +18,7 @@ use crate::config::{log, Config};
 use crate::images::Images;
 use crate::net::{tracks_word, Data, ListData, Net};
 use crate::player::{After, Cmd, ListKind, Loudness, Player, Repeat, Source, Status};
-use crate::save::{file_name_max, save_track, saved_already};
+use crate::save::{file_name_max, save_synced_lyrics, save_track_as, track_file_stem, AudioFormat};
 use crate::sys;
 use covers::CoverModel;
 use slint::winit_030::{winit, WinitWindowAccessor};
@@ -151,7 +151,6 @@ struct State {
     wave_tune: Vec<TuningGroup>,
     /// Аккаунт и ключ списка, для которого можно отменить загрузку.
     download: Option<ListDownload>,
-    single_download_target: Option<Track>,
 }
 
 /// Живое пятно «Моей волны»: что уже отправлено потоку анимации, повторно одно и то же не шлётся.
@@ -195,6 +194,7 @@ struct AppContext {
     /// Лёгкий режим работы: без анимаций, кэши меньше.
     lite: Cell<bool>,
     player: Player,
+    mcp: RefCell<Option<crate::mcp::LocalServer>>,
     discord: Arc<crate::discord::Discord>,
     images: Images,
     tracks: Rc<VecModel<TrackItem>>,
@@ -411,7 +411,7 @@ impl AppContext {
             self.on_ready(&s.uid);
         }
 
-        if s.resumed && !self.state.borrow().started {
+        if (s.resumed || s.playing) && !self.state.borrow().started {
             self.state.borrow_mut().started = true;
         }
         let started = self.state.borrow().started;
@@ -428,6 +428,7 @@ impl AppContext {
         self.update_source(&s.source);
         app.set_likes_revision(s.likes_revision);
         app.set_loading(s.loading);
+        app.set_buffered_fraction(s.buffered_fraction);
         app.set_track_generation(s.track_generation as i32);
         app.set_position(s.position);
         app.set_track_format(s.format.as_str().into());
@@ -478,6 +479,9 @@ impl AppContext {
         let Some(t) = s.track.filter(|_| started) else {
             app.set_title(SharedString::new());
             app.set_artists(SharedString::new());
+            if self.state.borrow_mut().track_id.take().is_some() {
+                app.set_tint(player_tint([128; 3]));
+            }
             return;
         };
         let liked = self.player.is_liked(&t.id);
@@ -498,6 +502,8 @@ impl AppContext {
             if let Some(c) = t.color {
                 app.set_tint(player_tint(c));
                 app.set_accent(rgb(c));
+            } else if t.cover.is_none() {
+                app.set_tint(player_tint([128; 3]));
             }
             app.set_cover_big(Image::default());
             if app.get_fullscreen() {
@@ -508,11 +514,33 @@ impl AppContext {
             if let Some(url) = t.cover_url(self.size_for(290.0)) {
                 let weak = self.ui.clone();
                 let id = t.id.clone();
+                let needs_color = t.color.is_none();
+                if needs_color {
+                    let weak = weak.clone();
+                    let id = id.clone();
+                    Timer::single_shot(Duration::from_millis(1800), move || {
+                        with_context(|c| {
+                            if c.state.borrow().track_id.as_deref() == Some(id.as_str()) {
+                                if let Some(ui) = weak.upgrade() {
+                                    let app = ui.global::<App>();
+                                    if app.get_cover().size().width == 0 {
+                                        app.set_tint(player_tint([128; 3]));
+                                    }
+                                }
+                            }
+                        });
+                    });
+                }
                 self.images.get(&url, self.size_for(290.0), move |img| {
                     with_context(|c| {
                         if c.state.borrow().track_id.as_deref() == Some(id.as_str()) {
                             if let Some(ui) = weak.upgrade() {
-                                ui.global::<App>().set_cover(img.clone());
+                                let app = ui.global::<App>();
+                                app.set_cover(img.clone());
+                                if needs_color {
+                                    let color = img.to_rgba8().as_ref().and_then(cover_average).unwrap_or([128; 3]);
+                                    app.set_tint(player_tint(color));
+                                }
                             }
                         }
                     })
@@ -1660,6 +1688,15 @@ struct Places {
     restored: Cell<Option<slint::PhysicalSize>>,
 }
 
+fn mini_size(window: &slint::Window) -> slint::LogicalSize {
+    let (left, top, right, bottom) = sys::work_area(window);
+    let scale = window.scale_factor();
+    slint::LogicalSize::new(
+        ((right - left) as f32 / scale - 24.0).clamp(320.0, 382.0),
+        ((bottom - top) as f32 / scale - 24.0).clamp(400.0, 592.0),
+    )
+}
+
 /// Место окна на экране; Wayland его приложению не сообщает.
 fn window_pos(w: &slint::Window) -> Option<slint::PhysicalPosition> {
     w.with_winit_window(|ww| ww.outer_position().ok()).flatten().map(|p| slint::PhysicalPosition::new(p.x, p.y))
@@ -1893,6 +1930,8 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     crate::api::ALLOW_EXPLICIT.store(cfg.allow_explicit, Ordering::Relaxed);
     let player = Player::spawn(notifier());
     player.send(Cmd::Volume(cfg.volume));
+    let wave_queue_size = cfg.wave_queue_size.clamp(crate::config::MIN_WAVE_QUEUE, crate::config::MAX_WAVE_QUEUE);
+    player.send(Cmd::WaveQueueSize(wave_queue_size));
     if cfg.log_volume {
         player.send(Cmd::Loudness(Loudness::Decibels));
     }
@@ -1933,6 +1972,9 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     app.set_translations(false);
     app.set_download_dir(music_dir(&cfg).display().to_string().into());
     app.set_download_flac(cfg.download_flac);
+    app.set_wave_queue_size(wave_queue_size as i32);
+    app.set_mcp_url(crate::mcp::URL.into());
+    app.set_mini_pinned(cfg.mini_pinned);
     app.set_lite_download_lrc(cfg.download_lrc);
     app.set_log_volume(cfg.log_volume);
     app.set_wave_motion(cfg.wave_motion);
@@ -1959,6 +2001,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         ui: ui.as_weak(),
         lite: Cell::new(lite),
         player: player.clone(),
+        mcp: RefCell::new(None),
         discord,
         images: Images::new(lite),
         tracks,
@@ -2040,10 +2083,12 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             trailer: None,
             wave_tune: Vec::new(),
             download: None,
-            single_download_target: None,
         }),
     });
     CTX.with(|c| *c.borrow_mut() = Some(ctx.clone()));
+    if ctx.state.borrow().cfg.mcp_enabled {
+        ctx.set_mcp(true);
+    }
     if ctx.state.borrow().cfg.token.is_none() {
         ctx.show_login();
     } else {
@@ -2257,8 +2302,18 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             let ui = c.ui();
             let app = ui.global::<App>();
             app.set_lite_track_context_title(track.title.clone().into());
+            app.set_lite_track_context_current(block == "current");
             c.state.borrow_mut().context_track = Some(track);
             app.set_lite_track_context_open(true);
+        })
+    });
+    app.on_lite_enqueue(|next| {
+        with_context(|c| {
+            let track = c.state.borrow_mut().context_track.take();
+            if let Some(track) = track {
+                c.ui().global::<App>().set_lite_track_context_open(false);
+                c.enqueue_track(track, next);
+            }
         })
     });
     app.on_lite_wave_by_track(|| {
@@ -2296,18 +2351,43 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     app.on_lite_choose_download(|block, index| {
         with_context(|c| {
             let track = if block == "current" { c.player.state().track } else { c.row_track(&block, index as usize) };
-            let Some(track) = track else { return };
-            let ui = c.ui();
-            let app = ui.global::<App>();
-            if app.get_lite_downloading() {
-                return;
+            if let Some(track) = track {
+                c.download_one(track);
             }
-            app.set_lite_download_title(track.title.clone().into());
-            c.state.borrow_mut().single_download_target = Some(track);
-            app.set_lite_download_open(true);
         })
     });
-    app.on_lite_download(|flac| with_context(|c| c.download_one(flac)));
+    app.on_download_format_changed(|flac| {
+        with_context(|c| {
+            let mut state = c.state.borrow_mut();
+            state.cfg.download_flac = flac;
+            state.cfg.save();
+            c.ui().global::<App>().set_download_flac(flac);
+        })
+    });
+    app.on_toggle_mcp(|| {
+        with_context(|c| {
+            let enabled = c.mcp.borrow().is_some();
+            c.set_mcp(!enabled);
+        })
+    });
+    app.on_copy_mcp_url(|| {
+        with_context(|c| {
+            sys::copy_text(crate::mcp::URL);
+            c.toast("Адрес MCP скопирован");
+        })
+    });
+    app.on_wave_queue_size_changed(|value| {
+        with_context(|c| {
+            let size = (value.max(0) as usize).clamp(crate::config::MIN_WAVE_QUEUE, crate::config::MAX_WAVE_QUEUE);
+            let mut state = c.state.borrow_mut();
+            if state.cfg.wave_queue_size != size {
+                state.cfg.wave_queue_size = size;
+                state.cfg.save();
+                c.ui().global::<App>().set_wave_queue_size(size as i32);
+                c.player.send(Cmd::WaveQueueSize(size));
+            }
+        })
+    });
     app.on_lite_toggle_lrc(|| {
         with_context(|c| {
             let mut ui_state = c.state.borrow_mut();
@@ -2344,7 +2424,9 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         let app = ui.global::<App>();
         let w = ui.window();
         if !app.get_mini() {
+            app.set_fullscreen(false);
             let was_max = window_maximized(w);
+            let size = mini_size(w);
             pl.normal.set(Some((window_pos(w), w.size(), was_max)));
             app.set_mini(true);
             app.set_maximized(false);
@@ -2357,9 +2439,12 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
                 if was_max {
                     ww.set_maximized(false);
                 }
-                ww.set_min_inner_size(Some(LogicalSize::new(320.0, 88.0)));
+                ww.set_min_inner_size(Some(LogicalSize::new(320.0, 400.0)));
+                if app.get_mini_pinned() {
+                    ww.set_window_level(winit::window::WindowLevel::AlwaysOnTop);
+                }
             });
-            w.set_size(slint::LogicalSize::new(400.0, 88.0));
+            w.set_size(size);
             // Композитор на Linux возвращает размер развёрнутого окна уже после нашего запроса.
             #[cfg(target_os = "linux")]
             {
@@ -2367,13 +2452,13 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
                 Timer::single_shot(Duration::from_millis(150), move || {
                     let Some(ui) = weak.upgrade() else { return };
                     let w = ui.window();
-                    if ui.global::<App>().get_mini() && w.size().height as f32 > 120.0 * w.scale_factor() {
-                        w.set_size(slint::LogicalSize::new(400.0, 88.0));
+                    if ui.global::<App>().get_mini() {
+                        w.set_size(size);
                     }
                 });
             }
             let k = w.scale_factor();
-            let (mw, mh, gap) = ((400.0 * k) as i32, (88.0 * k) as i32, (16.0 * k) as i32);
+            let (mw, mh, gap) = ((size.width * k) as i32, (size.height * k) as i32, (16.0 * k) as i32);
             let (l, t, r, b) = sys::work_area(w);
             let p = pl.mini.get().unwrap_or(slint::PhysicalPosition::new(r - mw - gap, b - mh - gap));
             w.set_position(slint::PhysicalPosition::new(p.x.min(r - mw).max(l), p.y.min(b - mh).max(t)));
@@ -2387,7 +2472,10 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             }
             #[cfg(windows)]
             sys::set_mini_mode(w, false);
-            w.with_winit_window(|ww| ww.set_min_inner_size(Some(LogicalSize::new(960.0, 640.0))));
+            w.with_winit_window(|ww| {
+                ww.set_min_inner_size(Some(LogicalSize::new(735.0, 524.0)));
+                ww.set_window_level(winit::window::WindowLevel::Normal);
+            });
             match pl.normal.take() {
                 Some((pos, size, max)) => {
                     w.set_size(if max { pl.restored.get().unwrap_or(size) } else { size });
@@ -2414,6 +2502,26 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             }
         }
         after_window_mode_change(&ui);
+    });
+    app.on_toggle_mini_pin(|| {
+        with_context(|c| {
+            let ui = c.ui();
+            let app = ui.global::<App>();
+            let pinned = !app.get_mini_pinned();
+            app.set_mini_pinned(pinned);
+            if app.get_mini() {
+                ui.window().with_winit_window(|window| {
+                    window.set_window_level(if pinned {
+                        winit::window::WindowLevel::AlwaysOnTop
+                    } else {
+                        winit::window::WindowLevel::Normal
+                    });
+                });
+            }
+            let mut state = c.state.borrow_mut();
+            state.cfg.mini_pinned = pinned;
+            state.cfg.save();
+        })
     });
     let weak = ui.as_weak();
     app.on_resize_window(move |dir| {
@@ -2750,6 +2858,31 @@ fn from_hsl(h: f32, s: f32, l: f32) -> Color {
 fn player_tint(c: [u8; 3]) -> Color {
     let (h, s, _) = hsl(c);
     from_hsl(h, s, 20.0)
+}
+
+fn cover_average(image: &SharedPixelBuffer<Rgba8Pixel>) -> Option<[u8; 3]> {
+    let pixels = image.as_slice();
+    let step = (pixels.len() / 1024).max(1);
+    let mut weights = 0u32;
+    let mut channels = [0u32; 3];
+    for pixel in pixels.iter().step_by(step) {
+        let weight = u32::from(pixel.a);
+        weights += weight;
+        for (total, channel) in channels.iter_mut().zip([pixel.r, pixel.g, pixel.b]) {
+            *total += u32::from(channel) * weight;
+        }
+    }
+    (weights > 0).then(|| channels.map(|total| (total / weights) as u8))
+}
+
+#[test]
+fn player_palette_uses_cover_hue_and_ignores_transparent_pixels() {
+    let pixels = SharedPixelBuffer::clone_from_slice(&[200, 80, 80, 255, 0, 0, 255, 0], 2, 1);
+    assert_eq!(cover_average(&pixels), Some([200, 80, 80]));
+    let neutral = player_tint([240; 3]);
+    assert_eq!((neutral.red(), neutral.green(), neutral.blue()), (51, 51, 51));
+    let red = player_tint([200, 80, 80]);
+    assert!(red.red() > red.green() && red.green() == red.blue());
 }
 
 /// Корзина палитры «Моей волны» для цвета трека — как getVibePaletteColors.
@@ -3173,7 +3306,7 @@ impl AppContext {
         app.set_lite_vibes_loading(false);
         app.set_lite_vibes_error(false);
         self.set_wheel(Vec::new());
-        app.set_lite_download_open(false);
+        app.set_lite_track_info(false);
         self.navigate(Page::Wave, None, false);
         self.show_login();
     }
@@ -4465,6 +4598,20 @@ impl AppContext {
         });
     }
 
+    fn enqueue_track(self: &Rc<Self>, track: Track, next: bool) {
+        let kind = if track.is_episode() {
+            "Выпуск"
+        } else if track.is_chapter() {
+            "Глава"
+        } else {
+            "Трек"
+        };
+        let message = queue_toast(kind, &track.title, next);
+        let cover = track.cover.clone();
+        self.player.send(Cmd::Enqueue { tracks: vec![track], next });
+        self.toast_with_cover(message, cover.as_deref());
+    }
+
     fn menu_action(self: &Rc<Self>, id: &str) {
         if let Some(action) = id.strip_prefix("playlist-card-") {
             self.playlist_card_menu_action(action);
@@ -4582,34 +4729,8 @@ impl AppContext {
                 }));
                 self.start();
             }
-            "download" => {
-                let Some(net) = net else { return };
-                let api = net.api.clone();
-                let dir = music_dir(&self.state.borrow().cfg);
-                let flac = self.state.borrow().cfg.download_flac;
-                self.toast(format!("Скачиваем «{}»", t.title));
-                std::thread::spawn(move || {
-                    let res = save_track(&api, &dir, &t, flac, &AtomicBool::new(false));
-                    net.say(match res {
-                        Ok(p) => format!("Сохранено: {}", p.display()),
-                        Err(e) => format!("Не удалось скачать: {e}"),
-                    });
-                });
-            }
-            "next" | "last" => {
-                let next = id == "next";
-                let what = if t.is_episode() {
-                    "Выпуск"
-                } else if t.is_chapter() {
-                    "Глава"
-                } else {
-                    "Трек"
-                };
-                let msg = queue_toast(what, &t.title, next);
-                let cover = t.cover.clone();
-                self.player.send(Cmd::Enqueue { tracks: vec![t], next });
-                self.toast_with_cover(msg, cover.as_deref());
-            }
+            "download" => self.download_one(t),
+            "next" | "last" => self.enqueue_track(t, id == "next"),
             "dislike" if self.player.state().track.is_some_and(|c| c.id == t.id) => self.dislike(),
             "dislike" => {
                 self.player.send(Cmd::DislikeTrack(
@@ -5489,22 +5610,36 @@ impl AppContext {
         }
     }
 
-    fn download_one(self: &Rc<Self>, flac: bool) {
-        use crate::save::{save_synced_lyrics, save_track_as, track_file_stem, AudioFormat};
+    fn set_mcp(self: &Rc<Self>, enable: bool) {
+        if enable {
+            match crate::mcp::LocalServer::start(self.player.clone()) {
+                Ok(server) => *self.mcp.borrow_mut() = Some(server),
+                Err(error) => self.toast(format!("Не удалось запустить MCP: {error}")),
+            }
+        } else {
+            self.mcp.borrow_mut().take();
+        }
+        let enabled = self.mcp.borrow().is_some();
+        self.ui().global::<App>().set_mcp_enabled(enabled);
+        let mut state = self.state.borrow_mut();
+        if state.cfg.mcp_enabled != enabled {
+            state.cfg.mcp_enabled = enabled;
+            state.cfg.save();
+        }
+    }
 
+    fn download_one(self: &Rc<Self>, track: Track) {
         let ui = self.ui();
         let app = ui.global::<App>();
-        if app.get_lite_downloading() {
+        if app.get_lite_downloading() || self.state.borrow().download.is_some() {
             return;
         }
-        let (track, net, dir, lyrics) = {
-            let mut ui_state = self.state.borrow_mut();
+        let (net, dir, lyrics, flac) = {
+            let ui_state = self.state.borrow();
             let Some(net) = ui_state.net.clone() else { return };
-            let Some(track) = ui_state.single_download_target.take() else { return };
-            (track, net, music_dir(&ui_state.cfg), ui_state.cfg.download_lrc)
+            (net, music_dir(&ui_state.cfg), ui_state.cfg.download_lrc, ui_state.cfg.download_flac)
         };
         let format = if flac { AudioFormat::Flac } else { AudioFormat::Mp3 };
-        app.set_lite_download_open(false);
         app.set_lite_downloading(true);
         self.toast(format!("Скачиваем «{}» в {}", track.title, format.extension().to_uppercase()));
         let weak = self.ui.clone();
@@ -5541,7 +5676,7 @@ impl AppContext {
         if tracks.is_empty() {
             return;
         }
-        if self.state.borrow().download.is_some() {
+        if self.state.borrow().download.is_some() || self.ui().global::<App>().get_lite_downloading() {
             self.toast("Скачивание уже идёт");
             return;
         }
@@ -5556,7 +5691,11 @@ impl AppContext {
         self.toast(format!("Скачиваем {}", tracks_word(tracks.len() as u64)));
         let api = net.api.clone();
         let dir = music_dir(&self.state.borrow().cfg).join(file_name(&folder));
-        let flac = self.state.borrow().cfg.download_flac;
+        let (format, lyrics) = {
+            let state = self.state.borrow();
+            let format = if state.cfg.download_flac { AudioFormat::Flac } else { AudioFormat::Mp3 };
+            (format, state.cfg.download_lrc)
+        };
         std::thread::spawn(move || {
             let total = tracks.len();
             let (mut ok, mut failed) = (0, 0);
@@ -5564,12 +5703,21 @@ impl AppContext {
                 if stop.load(Ordering::Relaxed) {
                     break;
                 }
-                if saved_already(&dir, t) {
-                    ok += 1;
-                    continue;
-                }
-                match save_track(&api, &dir, t, flac, &stop) {
-                    Ok(_) => ok += 1,
+                let expected = dir.join(format!("{}.{}", track_file_stem(t), format.extension()));
+                let audio = if std::fs::metadata(&expected).is_ok_and(|m| m.is_file() && m.len() > 0) {
+                    Ok(expected)
+                } else {
+                    save_track_as(&api, &dir, t, format, &stop)
+                };
+                match audio {
+                    Ok(path) => {
+                        ok += 1;
+                        if lyrics && !stop.load(Ordering::Relaxed) {
+                            if let Err(error) = save_synced_lyrics(&api, &path, &t.id) {
+                                log(format!("сохранение .lrc {}: {error}", t.id));
+                            }
+                        }
+                    }
                     Err(_) if stop.load(Ordering::Relaxed) => break,
                     Err(e) => {
                         failed += 1;

@@ -536,7 +536,7 @@ pub(crate) fn parse_track(v: &Value) -> Option<Track> {
             .and_then(|a| a.get("bests"))
             .and_then(Value::as_array)
             .is_some_and(|b| b.iter().any(|x| s(Some(x)) == s(v.get("id")))),
-        color: hex_color(v.pointer("/derivedColors/average")),
+        color: hex_color(v.pointer("/derivedColors/average")).or_else(|| hex_color(v.get("averageColor"))),
         album_title: album.map(|a| str_of(a, "title")).unwrap_or_default(),
         year: album.and_then(|a| a.get("year")).and_then(|y| y.as_u64()).map(|y| y as u32),
         position: album.and_then(|a| a.pointer("/trackPosition/index")).and_then(|y| y.as_u64()).map(|y| y as u32),

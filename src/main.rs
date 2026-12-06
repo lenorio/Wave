@@ -21,6 +21,7 @@ mod history;
 mod i18n;
 mod images;
 mod landing;
+mod mcp;
 #[cfg(target_os = "linux")]
 mod mpris;
 mod net;
@@ -63,6 +64,13 @@ fn log_panics() {
 
 fn main() -> Result<(), slint::PlatformError> {
     log_panics();
+    if std::env::args_os().any(|arg| arg == "--mcp-stdio") {
+        if let Err(error) = mcp::stdio() {
+            eprintln!("Wave Lite MCP: {error}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     #[cfg(windows)]
     {
         smtc::register_app_id();

@@ -95,6 +95,7 @@ pub struct Shared {
     pub(crate) track_generation: u64,
     seek_request: u64,
     pub duration: f32,
+    pub buffered_fraction: f32,
     pub volume: f32,
     pub repeat: Repeat,
     pub shuffle: bool,
@@ -117,6 +118,7 @@ pub enum Cmd {
     Login(String),
     Logout,
     PlayPause,
+    Pause,
     /// Снять с паузы (если уже играет — ничего не делать).
     Resume,
     Next,
@@ -161,6 +163,8 @@ pub enum Cmd {
     /// Сколько треки перетекают друг в друга; ноль — без кроссфейда.
     Crossfade(Duration),
     PlaybackQuality(u8),
+    WaveQueueSize(usize),
+    CatalogApi(Sender<Option<Api>>),
     /// Приложение закрывается: записать в Ynison, где остановились, и ответить.
     Leave(Sender<()>),
 }
@@ -172,7 +176,7 @@ enum Msg {
     Likes(String, Res<Vec<String>>),
     Dislikes(String, Res<Vec<String>>),
     ReactionFinished { uid: String, id: String, seq: u64, kind: Reaction, remove: bool, result: Res<()> },
-    Batch { res: Res<Batch>, replace: bool, gen: u64 },
+    Batch { res: Res<Batch>, replace_current: Option<u64>, gen: u64 },
     Audio { gen: u64, res: Res<Audio> },
     Prefetch { id: String, quality: u8, res: Res<Audio> },
     Resume(Res<Option<Resume>>),
@@ -532,9 +536,8 @@ struct Engine {
     source: Source,
     list: Option<ListPlay>,
     queue: VecDeque<Track>,
+    wave_queue_size: usize,
     removed_from_wave: HashSet<String>,
-    /// Сколько треков в начале очереди вернулось туда по «назад»: пропуск в волне их не сбрасывает.
-    returned: usize,
     history: Vec<Track>,
     current: Option<Track>,
     current_buf: Option<Arc<Buf>>,
@@ -638,8 +641,8 @@ impl Engine {
             source: Source::Wave,
             list: None,
             queue: VecDeque::new(),
+            wave_queue_size: crate::config::MIN_WAVE_QUEUE,
             removed_from_wave: HashSet::new(),
-            returned: 0,
             history: Vec::new(),
             current: None,
             current_buf: None,
@@ -1070,13 +1073,16 @@ impl Engine {
         }));
     }
 
-    /// queue для следующего пакета, как у оригинала: трек, на котором сменился трек, и тот,
-    /// что заиграл после него. Всю историю оригинал туда не кладёт.
+    /// Обычно хватает предыдущего и текущего треков. Для длинной очереди сообщаем серверу,
+    /// какие рекомендации уже поставили в хвост, чтобы запрашивать продолжение за ними.
     fn rotor_queue(&self) -> Vec<String> {
         let mut q: Vec<String> =
             self.history.last().filter(|t| !t.batch_id.is_empty()).map(|t| t.full_id()).into_iter().collect();
         if let Some(c) = &self.current {
             q.push(c.full_id());
+        }
+        if self.wave_queue_size > crate::config::MIN_WAVE_QUEUE {
+            q.extend(self.queue.iter().filter(|track| !track.batch_id.is_empty()).map(Track::full_id));
         }
         q
     }
@@ -1094,7 +1100,6 @@ impl Engine {
         self.flush_feedback();
         self.queue.clear();
         self.removed_from_wave.clear();
-        self.returned = 0;
         self.prefetch = None;
         self.prefetching = None;
         self.fetching = false;
@@ -1138,9 +1143,11 @@ impl Engine {
     fn sync(&mut self) {
         let playing = self.loaded && !self.paused && self.sink().is_some_and(|sink| !sink.is_paused());
         let position = if self.loaded { self.pos() } else { 0.0 };
+        let buffered = self.current_buf.as_ref().map_or(0.0, |buf| buf.buffered_fraction());
         let upcoming = self.queue.iter().take(30);
         let mut state = self.shared.lock().unwrap();
         state.playing = playing;
+        state.buffered_fraction = buffered;
         if state.seek_request == self.handled_seek || state.track.is_none() {
             state.position = position;
         }
@@ -1328,13 +1335,13 @@ impl Engine {
                     self.error(format!("{name} не сохранился: {e}"));
                 }
             }
-            Msg::Batch { res, replace, gen } => {
+            Msg::Batch { res, replace_current, gen } => {
                 if gen != self.batch_gen {
                     return;
                 }
                 self.fetching = false;
                 match res {
-                    Ok(b) => self.on_batch(b, replace),
+                    Ok(b) => self.on_batch(b, replace_current == Some(self.gen)),
                     Err(e) => {
                         self.error(format!("Не удалось получить треки волны: {e}"));
                         self.retry_at = Some(Instant::now() + Duration::from_secs(5));
@@ -1422,7 +1429,7 @@ impl Engine {
                 let _ = done.send(());
             }
             Cmd::PlayPause if self.paused => self.resume(),
-            Cmd::PlayPause => {
+            Cmd::PlayPause | Cmd::Pause => {
                 self.paused = true;
                 if let Some(l) = &mut self.listen {
                     l.stop();
@@ -1528,7 +1535,6 @@ impl Engine {
                 self.trim_history();
                 self.stop_audio();
                 self.play_from_queue();
-                self.refresh_wave();
                 self.flush_feedback();
             }
             Cmd::RemoveQueued { index, id } => {
@@ -1536,9 +1542,6 @@ impl Engine {
                     return;
                 }
                 let removed = self.queue.remove(index).expect("queue entry checked");
-                if index < self.returned {
-                    self.returned -= 1;
-                }
                 if let Some(list) = &mut self.list {
                     if let Some(index) = list.all.iter().rposition(|track| track.matches_queue_entry(&removed)) {
                         list.all.remove(index);
@@ -1578,6 +1581,15 @@ impl Engine {
                 if crate::api::QUALITY.swap(quality, std::sync::atomic::Ordering::Relaxed) != quality {
                     self.prefetch = None;
                 }
+            }
+            Cmd::WaveQueueSize(size) => {
+                self.wave_queue_size = size.clamp(crate::config::MIN_WAVE_QUEUE, crate::config::MAX_WAVE_QUEUE);
+                if self.current.is_some() && self.queue.len() < self.wave_queue_size {
+                    self.fetch_batch();
+                }
+            }
+            Cmd::CatalogApi(reply) => {
+                let _ = reply.send(self.api.clone());
             }
             Cmd::Shuffle(on) => {
                 self.shuffle = on;
@@ -1754,10 +1766,11 @@ impl Engine {
         let feedbacks = std::mem::take(&mut self.deferred);
         let tx = self.tx.clone();
         let gen = self.batch_gen;
+        let replace_current = replace.then_some(self.gen);
         // В очереди фонового потока: запрос уйдёт после уже отправленных фидбеков.
         let _ = self.bg.send(Box::new(move || {
             let res = api.wave_session(&station, session, &queue, &feedbacks);
-            let _ = tx.send(Msg::Batch { res, replace, gen });
+            let _ = tx.send(Msg::Batch { res, replace_current, gen });
         }));
     }
 
@@ -1777,30 +1790,36 @@ impl Engine {
             }
         }
         self.merge_reactions(b.liked, Reaction::Like);
-        if replace {
-            self.queue.clear();
-            self.returned = 0;
-            self.prefetch = None;
+        // При запуске один трек из пакета уйдёт в плеер, остальные останутся в очереди.
+        let target = self.wave_queue_size + usize::from(replace || self.current.is_none());
+        let before = self.queue.len();
+        let slots = target.saturating_sub(before);
+        let mut queued: HashSet<_> = self.queue.iter().map(|track| track.id.clone()).collect();
+        if !replace {
+            let recent = self.history.iter().rev().take(crate::config::MIN_WAVE_QUEUE);
+            queued.extend(recent.chain(&self.current).map(|track| track.id.clone()));
         }
-        let queued = |t: &Track| {
-            self.queue.iter().any(|q| q.id == t.id) || (!replace && self.current.as_ref().is_some_and(|c| c.id == t.id))
-        };
         let allow_explicit = crate::api::allow_explicit();
-        let tracks: Vec<_> = b
-            .tracks
-            .into_iter()
-            .filter(|t| !self.removed_from_wave.contains(&t.id) && !queued(t) && (allow_explicit || !t.explicit))
-            .collect();
-        self.queue.extend(tracks);
-        if self.queue.is_empty() {
+        let tracks = b.tracks.into_iter().filter(|track| {
+            (allow_explicit || !track.explicit)
+                && !self.removed_from_wave.contains(&track.id)
+                && queued.insert(track.id.clone())
+        });
+        self.queue.extend(tracks.take(slots));
+        if self.queue.len() == before && before < target {
             self.retry_at = Some(Instant::now() + Duration::from_secs(5));
         }
         if replace {
             self.advance(End::Restart);
         } else if self.current.is_none() {
             self.play_from_queue();
-        } else if self.loaded {
-            self.prefetch_next();
+        } else {
+            if self.queue.len() < self.wave_queue_size {
+                self.fetch_batch();
+            }
+            if self.loaded {
+                self.prefetch_next();
+            }
         }
     }
 
@@ -1811,8 +1830,6 @@ impl Engine {
         }
     }
 
-    /// Смена трека. Фидбек «дослушал» и «пропуск» ждёт следующего запроса треков и уходит
-    /// вместе с ним, как у оригинала.
     fn advance(&mut self, end: End) {
         let (kind, reason) = match end {
             End::Finished => ("trackFinished", "finish"),
@@ -1828,28 +1845,9 @@ impl Engine {
         self.stop_audio();
         self.play_from_queue();
         if matches!(end, End::Skip | End::Dislike) {
-            self.refresh_wave();
+            // Если очередь ещё длинная, отправляем реакцию отдельно от пополнения.
+            self.flush_feedback();
         }
-    }
-
-    /// Пропуск в волне, как у оригинала: заиграл следующий трек, остальные несыгранные треки
-    /// волны убираются и сразу просятся новые, а пропуск уходит в том же запросе. Так волна
-    /// подстраивается сразу, а не через пакет. Треки, добавленные вручную, остаются.
-    fn refresh_wave(&mut self) {
-        if self.list.is_some() || self.source.station().is_none() || self.session.is_empty() {
-            return;
-        }
-        let back: Vec<Track> = self.queue.drain(..self.returned.min(self.queue.len())).collect();
-        self.queue.retain(|t| t.batch_id.is_empty());
-        for t in back.into_iter().rev() {
-            self.queue.push_front(t);
-        }
-        if let Some((id, _)) = &self.prefetch {
-            if !self.queue.iter().any(|t| t.id == *id) {
-                self.prefetch = None;
-            }
-        }
-        self.fetch_batch();
     }
 
     /// Список закончился: по кругу (исполнитель) или волна по нему (плейлист, альбом).
@@ -1946,7 +1944,7 @@ impl Engine {
             l.go();
         }
         if self.current.is_none() {
-            if self.list.is_some() {
+            if self.list.is_some() || !self.queue.is_empty() {
                 self.play_from_queue();
                 return;
             }
@@ -1982,7 +1980,6 @@ impl Engine {
         if !crate::api::allow_explicit() {
             self.queue.retain(|t| !t.explicit);
         }
-        self.returned = self.returned.saturating_sub(1);
         match self.queue.pop_front() {
             Some(t) => {
                 self.current = Some(t);
@@ -2001,7 +1998,7 @@ impl Engine {
             }
         }
         // Запрашиваем продолжение заранее, сохраняя уже поставленные треки.
-        if self.list.is_none() && self.queue.len() <= 1 {
+        if self.list.is_none() && self.queue.len() < self.wave_queue_size {
             self.fetch_batch();
         }
     }
@@ -2020,7 +2017,6 @@ impl Engine {
             self.end_current(Some("skip"), false, "back_skip");
             if let Some(c) = self.current.take() {
                 self.queue.push_front(c);
-                self.returned += 1;
             }
             self.stop_audio();
             self.current = Some(p);
@@ -2308,7 +2304,7 @@ mod tests {
     }
 
     #[test]
-    fn wave_skip_keeps_tracks_returned_by_back() {
+    fn wave_keeps_queue_order_when_skipping_and_refilling() {
         let mut e =
             Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
         let t = |id: u32| {
@@ -2317,11 +2313,72 @@ mod tests {
             t
         };
         e.session = "s".into();
-        e.queue = VecDeque::from([t(2), t(3), t(9)]);
-        e.returned = 2;
-        e.play_from_queue();
-        e.refresh_wave();
-        assert_eq!(e.queue.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["3"]);
+        e.current = Some(t(1));
+        e.queue.extend([t(2), t(3), t(9)]);
+        e.cmd(Cmd::Next);
+        assert_eq!(e.current.as_ref().unwrap().id, "2");
+        assert_eq!(e.queue.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["3", "9"]);
+
+        e.on_batch(Batch { tracks: vec![t(9), t(4)], liked: vec![], batch_id: "b".into(), session: "s".into() }, false);
+        e.cmd(Cmd::Jump(0));
+        assert_eq!(e.current.as_ref().unwrap().id, "3");
+        assert_eq!(e.queue.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["9", "4"]);
+        e.advance(End::Finished);
+        assert_eq!(e.current.as_ref().unwrap().id, "9");
+        assert_eq!(e.queue.front().unwrap().id, "4");
+    }
+
+    #[test]
+    fn wave_refills_one_slot_after_advancing_a_full_queue() {
+        let mut engine =
+            Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+        let track = |id| crate::api::parse_track(&serde_json::json!({"id": id, "title": "test"})).unwrap();
+        let batch = |tracks| Batch { tracks, liked: vec![], batch_id: "batch".into(), session: "wave".into() };
+        let ids = |engine: &Engine| engine.queue.iter().map(|track| track.id.clone()).collect::<Vec<_>>();
+        engine.on_batch(batch((1..=8).map(track).collect()), false);
+        assert_eq!(engine.current.as_ref().unwrap().id, "1");
+        assert_eq!(ids(&engine), ["2", "3", "4", "5", "6"]);
+
+        // Держим фоновые запросы в канале и отвечаем на пополнение тестовым пакетом.
+        let (bg, _jobs) = mpsc::channel();
+        engine.bg = bg;
+        engine.api = Some(Api::new("test"));
+        engine.played_station = WAVE.into();
+        engine.prefetching = Some("2".into());
+        engine.advance(End::Finished);
+        assert!(engine.fetching);
+        assert_eq!(engine.current.as_ref().unwrap().id, "2");
+        assert_eq!(ids(&engine), ["3", "4", "5", "6"]);
+
+        let gen = engine.batch_gen;
+        let response = batch([1, 2, 3, 4, 5, 6, 7, 8].into_iter().map(track).collect());
+        engine.handle(Msg::Batch { res: Ok(response), replace_current: None, gen });
+        assert_eq!(ids(&engine), ["3", "4", "5", "6", "7"]);
+        assert!(!engine.fetching);
+        assert!(engine.retry_at.is_none());
+
+        engine.cmd(Cmd::WaveQueueSize(10));
+        assert!(engine.fetching);
+        let response = batch((7..=13).map(track).collect());
+        engine.handle(Msg::Batch { res: Ok(response), replace_current: None, gen });
+        assert_eq!(ids(&engine), ["3", "4", "5", "6", "7", "8", "9", "10", "11", "12"]);
+    }
+
+    #[test]
+    fn new_wave_batch_does_not_interrupt_a_track_started_while_waiting() {
+        let mut engine =
+            Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+        let track = |id| crate::api::parse_track(&serde_json::json!({"id": id, "title": "test"})).unwrap();
+        engine.start_wave(Source::Wave, false);
+        let replace_current = Some(engine.gen);
+        let gen = engine.batch_gen;
+        engine.cmd(Cmd::Enqueue { tracks: vec![track(1), track(2)], next: false });
+        engine.cmd(Cmd::Resume);
+        let batch = Batch { tracks: vec![track(3)], liked: vec![], batch_id: "batch".into(), session: "wave".into() };
+        engine.handle(Msg::Batch { res: Ok(batch), replace_current, gen });
+
+        assert_eq!(engine.current.as_ref().unwrap().id, "1");
+        assert_eq!(engine.queue.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["2", "3"]);
     }
 
     #[test]
@@ -2344,14 +2401,12 @@ mod tests {
         let track = |id| crate::api::parse_track(&serde_json::json!({"id": id, "title": "test"})).unwrap();
         engine.current = Some(track(1));
         engine.queue.extend([track(2), track(3)]);
-        engine.returned = 1;
         engine.list =
             Some(ListPlay { deferred: VecDeque::new(), all: vec![track(1), track(2), track(3)], after: After::Loop });
         engine.cmd(Cmd::RemoveQueued { index: 0, id: "3".into() });
         assert_eq!(engine.queue.len(), 2);
         engine.cmd(Cmd::RemoveQueued { index: 0, id: "2".into() });
         assert_eq!(engine.current.as_ref().unwrap().id, "1");
-        assert_eq!(engine.returned, 0);
         assert_eq!(engine.queue.front().unwrap().id, "3");
         assert_eq!(engine.list.as_ref().unwrap().all.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["1", "3"]);
     }

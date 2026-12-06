@@ -1,7 +1,6 @@
 //! Сохранение трека в файл с тегами: общее для десктопа и Android.
 
 use crate::api::{Api, Track, STOPPED};
-use crate::config::log;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -44,18 +43,9 @@ pub fn track_file_stem(t: &Track) -> String {
     file_name_max(&format!("{} — {}", t.artists, t.title), 120)
 }
 
-/// Трек уже скачан: готовый файл (не `.part`) с ненулевым размером.
-pub fn saved_already(dir: &std::path::Path, t: &Track) -> bool {
-    let stem = track_file_stem(t);
-    ["mp3", "m4a", "aac", "flac"]
-        .iter()
-        .any(|e| std::fs::metadata(dir.join(format!("{stem}.{e}"))).is_ok_and(|m| m.len() > 0))
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum AudioFormat {
     Mp3,
-    PreferFlac,
     Flac,
 }
 
@@ -63,7 +53,7 @@ impl AudioFormat {
     pub fn extension(self) -> &'static str {
         match self {
             Self::Mp3 => "mp3",
-            Self::PreferFlac | Self::Flac => "flac",
+            Self::Flac => "flac",
         }
     }
 }
@@ -102,17 +92,6 @@ fn format_lrc(lines: &[crate::api::SyncLine]) -> String {
 /// Скачать трек: сначала в `.part`, теги — в mp3 и FLAC, и только после этого переименовать в
 /// готовое имя. Обрыв оставит лишь `.part`, который следующая попытка перезапишет.
 /// Скачать трек в `dir`. Поднятый `stop` прерывает загрузку, недокачанный файл удаляется.
-pub fn save_track(
-    api: &Api,
-    dir: &std::path::Path,
-    t: &Track,
-    flac: bool,
-    stop: &AtomicBool,
-) -> Result<std::path::PathBuf, String> {
-    let format = if flac { AudioFormat::PreferFlac } else { AudioFormat::Mp3 };
-    save_track_as(api, dir, t, format, stop)
-}
-
 pub fn save_track_as(
     api: &Api,
     dir: &std::path::Path,
@@ -131,13 +110,7 @@ pub fn save_track_as(
         }
         let url = || {
             if flac {
-                match api.flac_url(&t.id) {
-                    Ok(Some(u)) => return Ok(u),
-                    Ok(None) if format == AudioFormat::Flac => return Err("Яндекс не отдаёт этот трек в FLAC".into()),
-                    Err(e) if format == AudioFormat::Flac => return Err(e),
-                    Ok(None) => {}
-                    Err(e) => log(format!("flac {}: {e}", t.id)),
-                }
+                return api.flac_url(&t.id)?.ok_or_else(|| "Яндекс не отдаёт этот трек в FLAC".into());
             }
             // Без «Скачивать в FLAC» файл — mp3, даже если плеер играет lossless.
             api.mp3_url(&t.id).map(|link| link.url)
@@ -199,13 +172,9 @@ pub fn save_track_as(
                     std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
                     return Ok(path);
                 }
-                // Не разобрали MP4 — сохраним как .m4a, FLAC в нём тоже играется.
                 Err(e) => {
                     let _ = std::fs::remove_file(&tmp);
-                    if format == AudioFormat::Flac {
-                        return Err(format!("Не удалось извлечь FLAC: {e}"));
-                    }
-                    log(format!("flac {}: {e}", t.id));
+                    return Err(format!("Не удалось извлечь FLAC: {e}"));
                 }
             }
         }

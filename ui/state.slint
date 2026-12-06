@@ -187,6 +187,7 @@ export struct WheelEntry {
     name: string,
     description: string,
     cover: image,
+    symbol: image,
     round: bool,
     control-accent: bool,
 }
@@ -301,10 +302,12 @@ export global App {
     callback lite-toggle-background();
     in-out property <bool> lite-track-context-open;
     in property <string> lite-track-context-title;
+    in property <bool> lite-track-context-current;
     in property <bool> lite-lyric-word-timed;
     in property <string> lite-lyric-prefix;
     in property <string> lite-lyric-suffix;
     callback lite-track-context(string, int, string);
+    callback lite-enqueue(bool);
     callback lite-wave-by-track();
     in property <float> lite-crossfade-seconds;
     callback lite-crossfade-change(float);
@@ -326,12 +329,13 @@ export global App {
     in property <string> title;
     in property <string> artists;
     in property <image> cover;
-    in property <color> tint: #1c2a40;
+    in property <color> tint: #333333;
     in property <color> accent: #3d5c8f;
     in property <bool> playing;
     in property <bool> loading;
     in property <float> position;
     in property <float> duration;
+    in property <float> buffered-fraction;
     in property <bool> liked;
     in property <bool> disliked;
     in property <int> likes-revision;
@@ -339,6 +343,9 @@ export global App {
     in property <int> repeat;
     in property <bool> shuffle;
     in property <float> volume: 0.6;
+    in-out property <bool> volume-button-hovered;
+    in-out property <length> volume-anchor-x;
+    in-out property <length> volume-anchor-y;
     in property <bool> is-wave;
     in property <string> source-title;
     // Волна по треку, исполнителю, вайбу: над пятном «челка» с крестиком.
@@ -477,12 +484,17 @@ export global App {
     in property <bool> lite-playlists-loaded;
     in property <bool> lite-brand-fonts;
     in-out property <bool> lite-lyrics-open;
-    in-out property <bool> lite-download-open;
+    in-out property <bool> lite-track-info;
     in property <bool> lite-downloading;
     in property <bool> lite-download-lrc;
-    in property <string> lite-download-title;
     callback lite-choose-download(string, int);
-    callback lite-download(bool);
+    callback download-format-changed(bool);
+    in property <int> wave-queue-size: 5;
+    callback wave-queue-size-changed(int);
+    in property <bool> mcp-enabled;
+    in property <string> mcp-url;
+    callback toggle-mcp();
+    callback copy-mcp-url();
     callback lite-toggle-lrc();
     in property <bool> lite-playlists-ready;
     in-out property <length> menu-x;
@@ -796,12 +808,14 @@ export global App {
     callback minimize();
     // Мини-плеер поверх всех окон.
     in-out property <bool> mini;
+    in property <bool> mini-pinned: true;
     // Всплывающая подсказка: текст и точка привязки в окне. Сверху — над точкой, иначе справа от неё.
     in-out property <string> tip;
     in-out property <length> tip-x;
     in-out property <length> tip-y;
     in-out property <bool> tip-above;
     callback toggle-mini();
+    callback toggle-mini-pin();
     callback close();
 
     pure callback format-time(float) -> string;

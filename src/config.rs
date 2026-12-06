@@ -7,6 +7,8 @@ use std::path::PathBuf;
 /// Длина кроссфейда, когда его включают в настройках.
 pub const CROSSFADE_SECS: u32 = 6;
 pub const MAX_CROSSFADE_SECS: u32 = 12;
+pub const MIN_WAVE_QUEUE: usize = 5;
+pub const MAX_WAVE_QUEUE: usize = 20;
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
@@ -55,6 +57,8 @@ pub struct Config {
     /// Скачивать FLAC, если он есть у трека.
     pub download_flac: bool,
     pub download_lrc: bool,
+    pub wave_queue_size: usize,
+    pub mcp_enabled: bool,
     pub search_history: std::collections::BTreeMap<String, Vec<String>>,
     /// Громкость в децибелах, а не квадратом положения ползунка.
     pub log_volume: bool,
@@ -78,6 +82,7 @@ pub struct Config {
     pub window_maximized: bool,
     /// Место мини-плеера при выходе.
     pub mini_pos: Option<[i32; 2]>,
+    pub mini_pinned: bool,
     /// Горячие клавиши, которые поменял пользователь: действие → клавиши по ячейкам, "" — пусто.
     pub hotkeys: std::collections::BTreeMap<String, Vec<String>>,
 }
@@ -121,6 +126,8 @@ impl Default for Config {
             download_dir: String::new(),
             download_flac: false,
             download_lrc: false,
+            wave_queue_size: MIN_WAVE_QUEUE,
+            mcp_enabled: false,
             log_volume: false,
             hidden_blocks: Vec::new(),
             check_updates: false,
@@ -133,6 +140,7 @@ impl Default for Config {
             window_size: None,
             window_maximized: false,
             mini_pos: None,
+            mini_pinned: true,
             hotkeys: Default::default(),
         }
     }

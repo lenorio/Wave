@@ -456,8 +456,10 @@ impl AppContext {
     fn close_top(&self) -> bool {
         let ui = self.ui();
         let app = ui.global::<App>();
-        if app.get_lite_download_open() {
-            app.set_lite_download_open(false);
+        if app.get_lite_track_info() {
+            app.set_lite_track_info(false);
+        } else if app.get_mini() {
+            app.invoke_toggle_mini();
         } else if app.get_fullscreen() && !app.get_menu_open() {
             app.set_fullscreen(false);
         } else if app.get_lite_lyrics_open() && !app.get_menu_open() {
