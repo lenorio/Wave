@@ -85,6 +85,7 @@ pub struct Shared {
     pub has_plus: bool,
     pub track: Option<Track>,
     pub source: Source,
+    pub wave_seeds: Vec<String>,
     pub upcoming: Vec<Track>,
     pub playing: bool,
     pub likes_revision: i32,
@@ -428,6 +429,7 @@ fn open_track(api: &Api, t: &Track, link: StreamUrl) -> Res<Audio> {
 /// Что последним играло в любом клиенте, уже с треками из API.
 struct Resume {
     source: Source,
+    wave_seeds: Vec<String>,
     tracks: Vec<Track>,
     index: usize,
     position: f32,
@@ -462,6 +464,10 @@ fn fetch_resume(api: &Api) -> Res<Option<Resume>> {
             // аккаунта, её название знает сервер.
             let (header, title) = match title.is_empty().then(|| api.wave_title(&entity)).flatten() {
                 Some((desc, name)) => (if desc.is_empty() { header.to_string() } else { desc }, name),
+                None if kind == "track" && title.is_empty() && !id.is_empty() => {
+                    let name = api.tracks(&[id.to_owned()]).ok().and_then(|mut tracks| tracks.pop()).map(|t| t.title);
+                    (header.to_string(), name.unwrap_or_default())
+                }
                 None => (header.to_string(), title),
             };
             Source::Seed { station: entity.clone(), header, title }
@@ -471,7 +477,8 @@ fn fetch_resume(api: &Api) -> Res<Option<Resume>> {
         "ARTIST" => Source::List { kind: ListKind::Artist, title: artist(&entity), id: entity },
         _ => Source::List { kind: ListKind::Tracks, id: String::new(), title: String::new() },
     };
-    Ok(Some(Resume { source, tracks, index, position: p.progress_ms as f32 / 1000.0 }))
+    let wave_seeds = if matches!(source, Source::Wave) { api.wave_settings() } else { Vec::new() };
+    Ok(Some(Resume { source, wave_seeds, tracks, index, position: p.progress_ms as f32 / 1000.0 }))
 }
 
 /// Перемешивание без лишних зависимостей (xorshift от времени).
@@ -1126,6 +1133,7 @@ impl Engine {
         let mut s = self.sh();
         s.track = None;
         s.source = Source::Wave;
+        s.wave_seeds.clear();
         s.loading = false;
     }
 
@@ -1136,7 +1144,9 @@ impl Engine {
             self.repeat = Repeat::Off;
         }
         self.source = src.clone();
-        self.sh().source = src;
+        let mut shared = self.sh();
+        shared.source = src;
+        shared.wave_seeds.clear();
     }
 
     /// Состояние движка → Shared для UI.
@@ -1732,6 +1742,7 @@ impl Engine {
         self.clone_pending = false;
         self.restore_last = None;
         self.wave_restored = true;
+        self.sh().wave_seeds.clone_from(&extra_seeds);
         self.tune = Some(extra_seeds);
         self.fetch_batch_with(true);
     }
@@ -2202,6 +2213,7 @@ impl Engine {
                 self.set_source(r.source);
                 self.feedback("radioStarted", None, None);
             }
+            self.sh().wave_seeds = r.wave_seeds;
             self.queue.push_back(track);
             self.play_from_queue();
             self.fetch_batch();
@@ -2446,7 +2458,14 @@ mod tests {
             Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
         let track =
             crate::api::parse_track(&serde_json::json!({"id": 7, "title": "Track", "durationMs": 120000})).unwrap();
-        engine.apply_resume(Resume { source: Source::Wave, tracks: vec![track], index: 0, position: 37.5 });
+        engine.apply_resume(Resume {
+            source: Source::Wave,
+            wave_seeds: vec!["setting-mood-energy:test".into()],
+            tracks: vec![track],
+            index: 0,
+            position: 37.5,
+        });
+        assert_eq!(engine.sh().wave_seeds, ["setting-mood-energy:test"]);
         assert!(!engine.loaded);
         let now = engine.ynison_now().unwrap();
         assert!(now.paused);

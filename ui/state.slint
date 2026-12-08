@@ -293,22 +293,15 @@ export global App {
     in property <bool> lite-vibes-loading;
     in property <bool> lite-vibes-error;
     callback lite-load-vibes();
-    in property <bool> lite-shaken-wave;
-    callback lite-familiar-wave();
     in property <bool> lite-wave-loading;
     in property <bool> lite-wave-error;
     callback lite-clear-wave-tuning();
     in property <bool> lite-background;
     callback lite-toggle-background();
-    in-out property <bool> lite-track-context-open;
-    in property <string> lite-track-context-title;
-    in property <bool> lite-track-context-current;
     in property <bool> lite-lyric-word-timed;
     in property <string> lite-lyric-prefix;
     in property <string> lite-lyric-suffix;
-    callback lite-track-context(string, int, string);
-    callback lite-enqueue(bool);
-    callback lite-wave-by-track();
+    callback lite-track-context(string, int, string, length, length);
     in property <float> lite-crossfade-seconds;
     callback lite-crossfade-change(float);
     in property <bool> lite-search-pending;
@@ -349,7 +342,7 @@ export global App {
     in property <bool> is-wave;
     in property <string> source-title;
     // Волна по треку, исполнителю, вайбу: над пятном «челка» с крестиком.
-    in property <bool> wave-context;
+    in property <string> wave-context-title;
     // Формат играющего файла, как у мода PulseSync: «MP3 320».
     in property <string> track-format;
     in property <[WaveSettingGroup]> wave-settings;
@@ -366,6 +359,8 @@ export global App {
     // «pin», «like» или «share».
     callback wave-menu-action(string);
     in property <[string]> artist-list;
+    in property <[string]> artist-ids;
+    callback open-playing-artist(string);
     in property <string> artists-longest;
     // Фото исполнителя без фона для «Моей волны»: есть ли оно у трека и сама картинка, когда
     // загрузится (низ уже растворён, как маской оригинала).
@@ -717,7 +712,7 @@ export global App {
 
     callback navigate(Page);
     callback open-fullscreen(int);
-    callback open-track-menu(length, length);
+    callback open-artist-menu(length, length);
     callback menu-action(string);
     callback menu-playlist(int);
     callback jump-queue(int);

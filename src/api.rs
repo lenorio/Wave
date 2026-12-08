@@ -1908,7 +1908,10 @@ impl Api {
                             name: d.pointer("/wave/name")?.as_str()?.to_string(),
                             description: str_of(it, "description"),
                             cover: d.pointer("/agent/cover/uri").and_then(|u| u.as_str()).map(String::from),
-                            round: d.pointer("/agent/entity/type").and_then(|t| t.as_str()) == Some("artist"),
+                            round: d
+                                .pointer("/agent/entity/type")
+                                .and_then(Value::as_str)
+                                .is_some_and(|kind| kind.eq_ignore_ascii_case("artist")),
                             control_accent: it.get("style").and_then(Value::as_str) == Some("CONTROL_ACCENT"),
                             color: hex_color(d.pointer("/agent/cover/color")),
                             seeds: d

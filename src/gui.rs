@@ -66,10 +66,11 @@ struct State {
     wheel: Vec<crate::api::WheelItem>,
     /// Для какой волны загружено колесо; None — ещё не грузили.
     vibes_request: u64,
+    vibes_key: Option<Vec<String>>,
     vibes_cache: HashMap<Vec<String>, (Instant, Vec<crate::api::WheelItem>)>,
     wave_before_shake: Option<(Source, Vec<String>)>,
     wave_settings_request: u64,
-    context_track: Option<Track>,
+    wave_settings_loaded: bool,
     /// Настройки «Моей волны», выбранные здесь (seeds `setting…`).
     tune_seeds: Vec<String>,
     liked_albums: std::collections::HashSet<String>,
@@ -441,16 +442,7 @@ impl AppContext {
             Repeat::One => 2,
         });
         app.set_is_wave(s.source.station().is_some());
-        // Обычная «Моя волна» подписана просто; всё остальное — «челка» со сбросом.
-        let (source_title, context) = match &s.source {
-            Source::Wave => ("Моя волна".to_string(), false),
-            Source::Seed { header, title, .. } if title.is_empty() => (header.clone(), true),
-            Source::Seed { header, title, .. } if header == "Моя волна" => (title.clone(), true),
-            Source::Seed { header, title, .. } => (format!("{header} «{title}»"), true),
-            Source::List { title, .. } => (title.clone(), true),
-        };
-        app.set_source_title(source_title.into());
-        app.set_wave_context(context);
+        self.sync_wave_context(&app, &s);
 
         app.set_can_prev(s.track.is_some());
 
@@ -480,6 +472,8 @@ impl AppContext {
             app.set_title(SharedString::new());
             app.set_artists(SharedString::new());
             if self.state.borrow_mut().track_id.take().is_some() {
+                app.set_artist_list(ModelRc::default());
+                app.set_artist_ids(ModelRc::default());
                 app.set_tint(player_tint([128; 3]));
             }
             return;
@@ -495,6 +489,8 @@ impl AppContext {
             app.set_artists(t.artists.clone().into());
             let names: Vec<SharedString> = t.artist_list.iter().map(|a| SharedString::from(a.name.as_str())).collect();
             app.set_artist_list(ModelRc::from(Rc::new(VecModel::from(names))));
+            let ids: Vec<SharedString> = t.artist_list.iter().map(|a| a.id.as_str().into()).collect();
+            app.set_artist_ids(ModelRc::from(Rc::new(VecModel::from(ids))));
             let longest = t.artists.split_whitespace().max_by_key(|w| w.chars().count()).unwrap_or("");
             app.set_artists_longest(longest.into());
             app.set_track_version(t.version.clone().into());
@@ -614,7 +610,6 @@ impl AppContext {
         if page != Page::Wave {
             app.set_wave_settings_open(false);
         }
-        app.set_lite_track_context_open(false);
         let from = app.get_page();
         if remember {
             let cur = self.here();
@@ -934,7 +929,15 @@ impl AppContext {
             Page::History => self.refresh_history(),
             _ => {}
         }
-        if self.ui().global::<App>().get_menu_open() && !self.ui().global::<App>().get_lite_playlists_loaded() {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        if app.get_menu_open()
+            && !app.get_lite_playlists_loaded()
+            && app
+                .get_menu_items()
+                .row_data(app.get_submenu_open() as usize)
+                .is_some_and(|entry| matches!(entry.id.as_str(), "playlist" | "list-playlist"))
+        {
             self.load_menu_playlists();
         }
     }
@@ -2014,10 +2017,11 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             started: false,
             wheel: Vec::new(),
             vibes_request: 0,
+            vibes_key: None,
             vibes_cache: HashMap::new(),
             wave_before_shake: None,
             wave_settings_request: 0,
-            context_track: None,
+            wave_settings_loaded: false,
             tune_seeds: Vec::new(),
             liked_albums: Default::default(),
             liked_playlists: Default::default(),
@@ -2280,7 +2284,6 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     });
     app.on_play_wheel(|i| with_context(|c| c.play_wheel(i as usize)));
     app.on_lite_load_vibes(|| with_context(|c| c.load_vibes()));
-    app.on_lite_familiar_wave(|| with_context(|c| c.restore_familiar_wave()));
     app.on_lite_crossfade_change(|value| with_context(|c| c.set_crossfade_seconds(value)));
     app.on_lite_clear_wave_tuning(|| with_context(|c| c.reset_wave_tuning()));
     app.on_lite_toggle_background(|| {
@@ -2291,7 +2294,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             state.cfg.save();
         })
     });
-    app.on_lite_track_context(|block, index, id| {
+    app.on_lite_track_context(|block, index, id, x, y| {
         with_context(|c| {
             let track = match block.as_str() {
                 "current" => c.player.state().track,
@@ -2299,39 +2302,13 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
                 _ => c.row_track(&block, index as usize),
             };
             let Some(track) = track.filter(|track| id.is_empty() || track.id == id.as_str()) else { return };
-            let ui = c.ui();
-            let app = ui.global::<App>();
-            app.set_lite_track_context_title(track.title.clone().into());
-            app.set_lite_track_context_current(block == "current");
-            c.state.borrow_mut().context_track = Some(track);
-            app.set_lite_track_context_open(true);
+            c.open_menu_for(track, x, y, block != "current");
         })
     });
-    app.on_lite_enqueue(|next| {
+    app.on_open_playing_artist(|id| {
         with_context(|c| {
-            let track = c.state.borrow_mut().context_track.take();
-            if let Some(track) = track {
-                c.ui().global::<App>().set_lite_track_context_open(false);
-                c.enqueue_track(track, next);
-            }
-        })
-    });
-    app.on_lite_wave_by_track(|| {
-        with_context(|c| {
-            let track = {
-                let mut state = c.state.borrow_mut();
-                state.trailer = None;
-                state.tune_seeds.clear();
-                state.context_track.take()
-            };
-            if let Some(track) = track {
-                c.ui().global::<App>().set_lite_track_context_open(false);
-                c.player.send(Cmd::Wave(Source::Seed {
-                    station: format!("track:{}", track.id),
-                    header: "Моя волна по треку".into(),
-                    title: track.title,
-                }));
-                c.start();
+            if !id.is_empty() {
+                c.open_track_destination(Page::Artist, format!("artist:{id}"));
             }
         })
     });
@@ -3001,7 +2978,9 @@ fn card_from_playlist(p: &Playlist) -> Card {
 fn menu_artists(t: &Track) -> Vec<&Named> {
     fn push<'a>(list: &'a [Named], out: &mut Vec<&'a Named>) {
         for a in list {
-            out.push(a);
+            if !a.id.is_empty() {
+                out.push(a);
+            }
             push(&a.decomposed, out);
         }
     }
@@ -3260,14 +3239,16 @@ impl AppContext {
             ui_state.started = false;
             ui_state.uid.clear();
             ui_state.vibes_request = ui_state.vibes_request.wrapping_add(1);
+            ui_state.vibes_key = None;
             ui_state.vibes_cache.clear();
             ui_state.wave_before_shake = None;
             ui_state.search_shown = None;
             ui_state.results_shown = None;
             ui_state.results_key = None;
             ui_state.wave_settings_request = ui_state.wave_settings_request.wrapping_add(1);
+            ui_state.wave_settings_loaded = false;
             ui_state.wave_tune.clear();
-            ui_state.context_track = None;
+            ui_state.menu_track = None;
             ui_state.pins.clear();
             ui_state.liked_playlists.clear();
             ui_state.pending_playlist_likes.clear();
@@ -3283,7 +3264,6 @@ impl AppContext {
         app.set_pins(ModelRc::default());
         app.set_fullscreen(false);
         app.set_lite_lyrics_open(false);
-        app.set_lite_shaken_wave(false);
         app.set_search_text(SharedString::new());
         app.set_lite_search_recent(ModelRc::default());
         for clear in [
@@ -3301,8 +3281,9 @@ impl AppContext {
         app.set_search_chart(ModelRc::default());
         app.set_sr_tracks(ModelRc::default());
         app.set_wave_settings_open(false);
+        app.set_lite_wave_loading(false);
+        app.set_lite_wave_error(false);
         app.set_wave_settings(ModelRc::default());
-        app.set_lite_track_context_open(false);
         app.set_lite_vibes_loading(false);
         app.set_lite_vibes_error(false);
         self.set_wheel(Vec::new());
@@ -3697,16 +3678,13 @@ impl AppContext {
 
     // ---------- меню трека ----------
 
-    fn open_track_menu(self: &Rc<Self>, _x: f32, _y: f32) {
-        let Some(track) = self.player.state().track else { return };
+    fn open_playlist_picker(self: &Rc<Self>) {
         let ui = self.ui();
         let app = ui.global::<App>();
         app.set_menu_playlists(ModelRc::default());
         app.set_menu_playlist_has(ModelRc::default());
         app.set_lite_playlists_ready(false);
         app.set_lite_playlists_loaded(false);
-        self.state.borrow_mut().menu_track = Some(track);
-        app.set_menu_open(true);
         self.load_menu_playlists();
     }
 
@@ -3722,12 +3700,13 @@ impl AppContext {
                 if liked { icons.get_m_liked() } else { icons.get_m_like() },
                 false,
             ),
-            self.menu_entry("trailer", "Трейлер", icons.get_m_trailer(), false),
             self.menu_entry("vibe", "Моя волна по треку", icons.get_m_vibe(), false),
-            self.menu_entry("download", "Скачать", icons.get_m_download(), false),
-            self.menu_entry("next", "Играть следующим", icons.get_m_play_next(), false),
-            self.menu_entry("last", "Добавить в конец очереди", icons.get_m_play_last(), false),
         ];
+        if !ui.global::<App>().get_lite_downloading() {
+            items.push(self.menu_entry("download", "Скачать в файл", icons.get_m_download(), false));
+        }
+        items.push(self.menu_entry("next", "Играть следующим", icons.get_m_play_next(), false));
+        items.push(self.menu_entry("last", "Добавить в конец очереди", icons.get_m_play_last(), false));
         // Дизлайк снимается из меню любого трека, например в «Моих дизлайках» (#127).
         let disliked = if current { self.player.state().disliked } else { self.player.is_disliked(&t.id) };
         items.push(if disliked {
@@ -3735,11 +3714,8 @@ impl AppContext {
         } else {
             self.menu_entry("dislike", "Не нравится", icons.get_m_dislike(), false)
         });
-        if current {
-            items.push(self.menu_entry("queue", "Открыть очередь", icons.get_m_queue(), false));
-        }
         items.push(self.menu_entry("playlist", "Добавить в плейлист", icons.get_m_add_playlist(), true));
-        if t.lyrics && current {
+        if current && (t.lyrics || ui.global::<App>().get_has_lyrics()) {
             items.push(self.menu_entry("lyrics", "Показать текст песни", icons.get_m_lyrics(), false));
         }
         items.push(self.menu_entry("share", "Поделиться", icons.get_m_share(), true));
@@ -3764,10 +3740,17 @@ impl AppContext {
             "О треке"
         };
         items.push(self.menu_entry("info", about, icons.get_m_info(), false));
-        items.push(self.menu_entry("complain", "Сообщить о проблеме", icons.get_m_complain(), false));
         self.state.borrow_mut().menu_track = Some(t);
         self.show_menu(items, x, y, below);
-        self.load_menu_playlists();
+    }
+
+    fn open_track_destination(self: &Rc<Self>, page: Page, key: String) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        app.set_fullscreen(false);
+        app.set_lite_lyrics_open(false);
+        ui.set_queue_view(false);
+        self.navigate(page, Some(key), true);
     }
 
     /// Подменю «Перейти к исполнителям»: имена и круглые аватарки 24 px (ArtistItem оригинала).
@@ -4051,7 +4034,6 @@ impl AppContext {
         // Без трека menu_playlist добавит весь открытый список.
         self.state.borrow_mut().menu_track = None;
         self.show_menu(items, x, y, true);
-        self.load_menu_playlists();
     }
 
     /// Цель закрепа открытого списка; «Мне нравится» — плейлист 3 владельца.
@@ -4613,6 +4595,10 @@ impl AppContext {
     }
 
     fn menu_action(self: &Rc<Self>, id: &str) {
+        if matches!(id, "playlist" | "list-playlist") {
+            self.open_playlist_picker();
+            return;
+        }
         if let Some(action) = id.strip_prefix("playlist-card-") {
             self.playlist_card_menu_action(action);
             return;
@@ -4720,8 +4706,11 @@ impl AppContext {
         let net = self.state.borrow().net.clone();
         match id {
             "like" => self.like(t),
-            "trailer" => self.play_trailer(format!("tracks/{}", t.id)),
             "vibe" => {
+                let mut state = self.state.borrow_mut();
+                state.trailer = None;
+                state.tune_seeds.clear();
+                drop(state);
                 self.player.send(Cmd::Wave(Source::Seed {
                     station: format!("track:{}", t.id),
                     header: "Моя волна по треку".into(),
@@ -4745,8 +4734,15 @@ impl AppContext {
                     })),
                 ));
             }
-            "lyrics" => self.open_fullscreen(2),
-            "queue" => self.open_fullscreen(1),
+            "lyrics" if self.player.state().track.is_some_and(|track| track.id == t.id) => {
+                let ui = self.ui();
+                let app = ui.global::<App>();
+                if app.get_fullscreen() {
+                    app.set_fs_mode(2);
+                } else {
+                    app.set_lite_lyrics_open(true);
+                }
+            }
             "share-link" => {
                 sys::copy_text(&track_link(&t));
                 self.toast("Ссылка скопирована");
@@ -4765,25 +4761,21 @@ impl AppContext {
             }
             "album" => {
                 if let Some(a) = &t.album_id {
-                    self.ui().global::<App>().set_fullscreen(false);
-                    self.navigate(Page::List, Some(format!("album:{a}")), true);
+                    self.open_track_destination(Page::List, format!("album:{a}"));
                 }
             }
             "artist" => {
-                if let Some(a) = t.artist_list.first() {
-                    self.ui().global::<App>().set_fullscreen(false);
-                    self.navigate(Page::Artist, Some(format!("artist:{}", a.id)), true);
+                if let Some(a) = menu_artists(&t).first() {
+                    self.open_track_destination(Page::Artist, format!("artist:{}", a.id));
                 }
             }
             _ if id.starts_with("go-artist:") => {
                 let i: usize = id["go-artist:".len()..].parse().unwrap_or(usize::MAX);
                 if let Some(a) = menu_artists(&t).get(i) {
-                    self.ui().global::<App>().set_fullscreen(false);
-                    self.navigate(Page::Artist, Some(format!("artist:{}", a.id)), true);
+                    self.open_track_destination(Page::Artist, format!("artist:{}", a.id));
                 }
             }
             "info" => self.open_track_about(t),
-            "complain" => sys::open_url("https://yandex.ru/support/music/"),
             _ => {}
         }
     }
@@ -5750,7 +5742,7 @@ fn music_dir(cfg: &Config) -> std::path::PathBuf {
 /// Колбэки новых экранов: поиск, исполнитель, полноэкранный плеер, меню, настройки звука.
 fn register_extra(app: &App) {
     app.on_open_fullscreen(|m| with_context(|c| c.open_fullscreen(m)));
-    app.on_open_track_menu(|x, y| with_context(|c| c.open_track_menu(x, y)));
+    app.on_open_artist_menu(|x, y| with_context(|c| c.open_artist_menu(x, y)));
     app.on_open_list_menu(|x, y| with_context(|c| c.open_list_menu(x, y)));
     app.on_row_menu(|block, i, x, y| {
         with_context(|c| {

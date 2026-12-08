@@ -456,7 +456,9 @@ impl AppContext {
     fn close_top(&self) -> bool {
         let ui = self.ui();
         let app = ui.global::<App>();
-        if app.get_lite_track_info() {
+        if app.get_track_about_open() {
+            app.set_track_about_open(false);
+        } else if app.get_lite_track_info() {
             app.set_lite_track_info(false);
         } else if app.get_mini() {
             app.invoke_toggle_mini();
@@ -482,9 +484,6 @@ impl AppContext {
             app.set_overview_open(false);
         } else if app.get_eq_open() {
             app.set_eq_open(false);
-        } else if app.get_track_about_open() {
-            // «О треке» бывает и поверх полноэкранного плеера: закрывается первым.
-            app.set_track_about_open(false);
         } else if app.get_fullscreen() {
             return false;
         } else if app.get_cover_open() {

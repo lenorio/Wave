@@ -34,7 +34,10 @@ impl AppContext {
         // трека из `full-info` ничего, кроме шапки, не показывается, а шапка уже известна) и
         // заглушка участников.
         let with_info = t.is_episode() || t.is_chapter();
-        let pending = if with_info { vec![shimmer(), shimmer()] } else { vec![shimmer()] };
+        let mut pending = vec![line("Исполнитель", &t.artists, false), shimmer()];
+        if with_info {
+            pending.push(shimmer());
+        }
         app.set_track_about_lines(ModelRc::from(Rc::new(VecModel::from(pending))));
         app.set_track_about_open(true);
         let gen = TA.with(|a| {
@@ -75,7 +78,7 @@ impl AppContext {
         if TA.with(|a| a.borrow().0) != gen || !app.get_track_about_open() {
             return;
         }
-        let mut lines = Vec::new();
+        let mut lines = vec![line("Исполнитель", &t.artists, false)];
         let mut album = None;
         match &info {
             Some(Ok(info)) => {
@@ -104,12 +107,15 @@ impl AppContext {
                 lines.push(shimmer());
             }
         }
-        // Не загрузилось ничего — окно закрывается с тостом. Упала одна часть — на её месте
-        // остаётся заглушка, как у оригинала.
         if credits_failed && !matches!(info, Some(Ok(_))) {
-            app.set_track_about_open(false);
-            self.toast("При выполнении действия произошла ошибка");
-            return;
+            lines.retain(|line| !line.shimmer);
+            lines.push(line("", "Не удалось загрузить информацию о записи", false));
+        } else {
+            for line in &mut lines {
+                if line.shimmer {
+                    *line = self::line("", "Часть информации недоступна", false);
+                }
+            }
         }
         TA.with(|a| a.borrow_mut().1 = album);
         app.set_track_about_lines(ModelRc::from(Rc::new(VecModel::from(lines))));
