@@ -63,6 +63,7 @@ component Action inherits Rectangle {
             alignment: center;
             Image {
                 width: root.icon-size; height: root.icon-size; source: root.icon;
+                image-fit: contain;
                 colorize: root.icon-color;
             }
         }
@@ -964,6 +965,59 @@ component LyricsPanel inherits Rectangle {
 }
 
 
+component ScreenLyrics inherits Rectangle {
+    property <bool> timed: App.lyrics.length > 0 && App.lyrics[0].time >= 0;
+    property <length> size: clamp(root.width * 0.053, 20px, 34px);
+    property <length> offset;
+    animate offset { duration: 380ms; easing: ease-out; }
+    changed offset => { scroll.content-y = root.offset; }
+
+    if App.lyrics.length == 0: Label {
+        text: App.lyrics-loading ? "Загружаем текст…" : "Текст для этого трека недоступен";
+        horizontal-alignment: center; color: Colors.quiet;
+    }
+    scroll := Flickable {
+        content-width: self.width;
+        content-height: content.preferred-height;
+        content := VerticalLayout {
+            width: root.width;
+            padding-top: root.timed ? root.height / 2 : 12px;
+            padding-bottom: root.timed ? root.height / 2 : 12px;
+            for line[i] in App.lyrics: Rectangle {
+                property <bool> current: i == App.lyric-current;
+                property <length> center-y: self.y + self.height / 2;
+                property <length> target: root.height / 2 - self.center-y;
+                property <float> distance: abs(self.center-y + scroll.content-y - root.height / 2) / max(1px, root.height);
+                height: words.preferred-height + root.size;
+                changed current => { if self.current { root.offset = self.target; } }
+                changed target => { if self.current { root.offset = self.target; } }
+                init => { if self.current { root.offset = self.target; } }
+                opacity: current || hit.has-hover ? 1 : !root.timed || App.lyric-current < 0 ? 0.65
+                    : clamp(0.54 - distance * 1.55, 0.08, 0.54);
+                animate opacity { duration: 250ms; }
+                words := Text {
+                    x: parent.width * 0.04; width: parent.width * 0.92;
+                    height: parent.height;
+                    text: line.text; wrap: word-wrap;
+                    horizontal-alignment: center; vertical-alignment: center;
+                    font-family: App.lite-brand-fonts ? "YS Music Headline" : "Segoe UI";
+                    font-weight: 900; color: Colors.ink;
+                    font-size: parent.current ? root.size * 1.16 : root.size;
+                    animate font-size { duration: 280ms; easing: ease-out; }
+                }
+                hit := TouchArea {
+                    enabled: line.time >= 0; mouse-cursor: pointer;
+                    clicked => { App.seek-lyric(i); }
+                }
+            }
+            if App.lyrics-writers != "" || App.lyrics-source != "": Label {
+                text: App.lyrics-writers + (App.lyrics-source == "" ? "" : "  ·  Источник — " + App.lyrics-source);
+                color: Colors.quiet; font-size: 13px; horizontal-alignment: center;
+            }
+        }
+    }
+}
+
 component ScreenPlayer inherits Rectangle {
     background: @linear-gradient(155deg, #121b1c 0%, #171f21 53%, #101416 100%);
 
@@ -975,9 +1029,8 @@ component ScreenPlayer inherits Rectangle {
         spacing: 14px;
 
         HorizontalLayout {
-            height: 40px;
+            height: 48px;
             spacing: 8px;
-            Action { label: "Выйти из режима плеера"; activated => { App.fullscreen = false; } }
             Label {
                 text: App.source-title;
                 color: Colors.quiet;
@@ -991,6 +1044,12 @@ component ScreenPlayer inherits Rectangle {
             Action {
                 label: "Очередь"; icon: @image-url("player-icons/playQueue_m.svg"); icon-size: 22px; selected: App.fs-mode == 1;
                 activated => { App.fs-mode = App.fs-mode == 1 ? 0 : 1; }
+            }
+            Action {
+                label: "Свернуть плеер"; icon-only: true;
+                icon: @image-url("player-icons/chevron-down.svg"); icon-size: 20px;
+                button-side: 48px; border-radius: 24px;
+                activated => { App.fullscreen = false; }
             }
         }
 
@@ -1027,10 +1086,10 @@ component ScreenPlayer inherits Rectangle {
 
             if App.fs-mode != 0: Rectangle {
                 width: min(660px, root.width * 0.46);
-                background: Colors.surface;
+                background: App.fs-mode == 2 ? transparent : Colors.surface;
                 border-radius: 16px; clip: true;
-                border-width: 1px; border-color: Colors.line;
-                if App.fs-mode == 2: LyricsPanel {}
+                border-width: App.fs-mode == 2 ? 0px : 1px; border-color: Colors.line;
+                if App.fs-mode == 2: ScreenLyrics {}
                 if App.fs-mode == 1: VerticalLayout {
                     padding: 18px; spacing: 12px;
                     Label { text: "Далее в очереди"; font-size: 25px; font-weight: 700; }
@@ -1788,7 +1847,10 @@ export component AppWindow inherits Window {
         if !root.queue-view && !App.lite-lyrics-open && App.page == Page.settings: ScrollView {
             VerticalLayout {
             padding: 18px; spacing: 9px;
-            Label { text: "Настройки"; font-size: 26px; font-weight: 700; }
+            HorizontalLayout {
+                Label { text: "Настройки"; font-size: 26px; font-weight: 700; horizontal-stretch: 1; }
+                Label { text: App.app-name + " " + App.version; color: Colors.quiet; font-size: 13px; }
+            }
             Rectangle {
                 height: 70px; border-radius: 10px; background: Colors.surface;
                 VerticalLayout {
@@ -1917,6 +1979,71 @@ export component AppWindow inherits Window {
             HorizontalLayout {
                 alignment: start;
                 Action { label: "Выйти из аккаунта"; icon: @image-url("fontawesome/right-from-bracket.svg"); activated => { root.confirm-logout = true; } }
+            }
+            Rectangle {
+                height: 208px; border-radius: 10px; background: Colors.surface;
+                VerticalLayout {
+                    padding: 12px; spacing: 8px;
+                    HorizontalLayout {
+                        height: 44px; spacing: 10px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            Label { text: "Discord RPC"; font-size: 15px; font-weight: 600; }
+                            Label {
+                                text: App.discord-on ? App.discord-status : "Показывать текущий трек в профиле Discord";
+                                color: Colors.quiet; font-size: 13px;
+                            }
+                        }
+                        Action {
+                            label: App.discord-on ? "Выключить" : "Включить";
+                            selected: App.discord-on;
+                            activated => { App.setting("discord"); }
+                        }
+                    }
+                    Rectangle { height: 1px; background: Colors.line; }
+                    HorizontalLayout {
+                        Label { text: "Краткий статус в списке участников"; horizontal-stretch: 1; }
+                        ComboBox {
+                            width: 220px; model: ["Трек", "Автор", "Название приложения"];
+                            accessible-label: "Краткий статус Discord"; current-index: App.discord-display;
+                            selected(value) => { App.discord-changed(self.current-index, App.discord-pause, App.discord-link); }
+                        }
+                    }
+                    HorizontalLayout {
+                        Label { text: "При паузе"; horizontal-stretch: 1; }
+                        ComboBox {
+                            width: 220px; model: ["Показывать паузу", "Скрывать статус", "Трек без таймера"];
+                            accessible-label: "Статус Discord при паузе"; current-index: App.discord-pause;
+                            selected(value) => { App.discord-changed(App.discord-display, self.current-index, App.discord-link); }
+                        }
+                    }
+                    HorizontalLayout {
+                        Label { text: "Ссылка на Wave в профиле Discord"; horizontal-stretch: 1; }
+                        CheckBox {
+                            checked: App.discord-link; accessible-label: "Ссылка на Wave";
+                            toggled => { App.discord-changed(App.discord-display, App.discord-pause, self.checked); }
+                        }
+                    }
+                }
+            }
+            Label { text: "Плашки для OBS"; font-size: 19px; font-weight: 700; }
+            Rectangle {
+                height: App.obs-ready ? 109px : 54px; border-radius: 10px; background: Colors.surface;
+                VerticalLayout {
+                    padding: 10px; spacing: 7px;
+                    if App.obs-ready: HorizontalLayout {
+                        Label { text: "Очередь · " + App.obs-queue-url; horizontal-stretch: 1; }
+                        Action { label: "Копировать"; activated => { App.copy-obs-url(true); } }
+                    }
+                    if App.obs-ready: HorizontalLayout {
+                        Label { text: "Плеер · " + App.obs-player-url; horizontal-stretch: 1; }
+                        Action { label: "Копировать"; activated => { App.copy-obs-url(false); } }
+                    }
+                    if !App.obs-ready: HorizontalLayout {
+                        Label { text: "Локальный адрес недоступен"; horizontal-stretch: 1; }
+                        Action { label: "Повторить"; activated => { App.retry-obs(); } }
+                    }
+                }
             }
             Label { text: "ИИ-диджей"; font-size: 19px; font-weight: 700; }
             Rectangle {

@@ -34,6 +34,7 @@ pub struct Config {
     pub work_in_background: bool,
     pub discord_enabled: bool,
     pub discord_app_id: String,
+    pub discord_options: crate::discord::PresenceOptions,
     /// Версия RS, в которой спрятали карточку доната: в следующей она снова видна.
     pub donate_hidden: String,
     /// system / light / dark
@@ -110,6 +111,7 @@ impl Default for Config {
             search_history: Default::default(),
             discord_enabled: false,
             discord_app_id: String::new(),
+            discord_options: Default::default(),
             donate_hidden: String::new(),
             theme: "dark".into(),
             quality: 0,

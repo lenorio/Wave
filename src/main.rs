@@ -25,6 +25,7 @@ mod mcp;
 #[cfg(target_os = "linux")]
 mod mpris;
 mod net;
+mod obs;
 mod output;
 mod palette;
 mod player;

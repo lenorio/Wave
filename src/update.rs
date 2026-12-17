@@ -28,7 +28,7 @@ pub static ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 
 /// Страница GitHub со всеми изменениями между запущенной версией и новой.
 pub fn changes_url(version: &str) -> String {
-    format!("{}/compare/v{}...v{version}", env!("CARGO_PKG_REPOSITORY"), env!("CARGO_PKG_VERSION"))
+    format!("{}/compare/v{}...v{version}", env!("CARGO_PKG_REPOSITORY"), env!("APP_VERSION"))
 }
 
 /// Аргумент, с которым обновлённый exe ждёт, пока закроется старый.
@@ -216,6 +216,7 @@ mod tests {
     #[test]
     fn versions() {
         assert_eq!(parse_version("v0.2.0"), Some((0, 2, 0)));
+        assert_eq!(parse_version("v1.2.00"), parse_version("1.2.0"));
         assert_eq!(parse_version("1.10"), Some((1, 10, 0)));
         assert!(parse_version("v0.10.0") > parse_version("0.9.9"));
         assert_eq!(parse_version("latest"), None);

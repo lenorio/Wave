@@ -196,6 +196,7 @@ struct AppContext {
     lite: Cell<bool>,
     player: Player,
     mcp: RefCell<Option<crate::mcp::LocalServer>>,
+    obs: RefCell<Option<crate::obs::LocalServer>>,
     discord: Arc<crate::discord::Discord>,
     images: Images,
     tracks: Rc<VecModel<TrackItem>>,
@@ -1948,7 +1949,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     app.set_tracks(ModelRc::from(tracks.clone()));
     let queue = Rc::new(VecModel::default());
     app.set_queue(ModelRc::from(queue.clone()));
-    app.set_version(env!("CARGO_PKG_VERSION").into());
+    app.set_version(env!("APP_VERSION").into());
     app.set_donate_shown(cfg.donate_hidden != env!("CARGO_PKG_VERSION"));
     app.set_app_name(env!("APP_NAME").into());
     app.set_repository(env!("CARGO_PKG_REPOSITORY").into());
@@ -1963,9 +1964,16 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
 
     let discord = crate::discord::Discord::spawn(
         player.clone(),
-        crate::discord::DiscordCfg { enabled: cfg.discord_enabled, app_id: cfg.discord_app_id.clone() },
+        crate::discord::DiscordCfg {
+            enabled: cfg.discord_enabled,
+            app_id: cfg.discord_app_id.clone(),
+            options: cfg.discord_options,
+        },
     );
     app.set_discord_on(cfg.discord_enabled);
+    app.set_discord_display(cfg.discord_options.display.min(2).into());
+    app.set_discord_pause(cfg.discord_options.pause.min(2).into());
+    app.set_discord_link(cfg.discord_options.wave_link);
     app.set_autostart(sys::autostart_enabled());
     app.set_check_updates(cfg.check_updates);
     app.set_update_install_supported(cfg!(windows));
@@ -1977,6 +1985,8 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     app.set_download_flac(cfg.download_flac);
     app.set_wave_queue_size(wave_queue_size as i32);
     app.set_mcp_url(crate::mcp::URL.into());
+    app.set_obs_queue_url(crate::obs::QUEUE_URL.into());
+    app.set_obs_player_url(crate::obs::PLAYER_URL.into());
     app.set_mini_pinned(cfg.mini_pinned);
     app.set_lite_download_lrc(cfg.download_lrc);
     app.set_log_volume(cfg.log_volume);
@@ -2005,6 +2015,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         lite: Cell::new(lite),
         player: player.clone(),
         mcp: RefCell::new(None),
+        obs: RefCell::new(None),
         discord,
         images: Images::new(lite),
         tracks,
@@ -2090,6 +2101,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         }),
     });
     CTX.with(|c| *c.borrow_mut() = Some(ctx.clone()));
+    ctx.start_obs();
     if ctx.state.borrow().cfg.mcp_enabled {
         ctx.set_mcp(true);
     }
@@ -2347,6 +2359,13 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             c.set_mcp(!enabled);
         })
     });
+    app.on_copy_obs_url(|queue| {
+        with_context(|c| {
+            sys::copy_text(if queue { crate::obs::QUEUE_URL } else { crate::obs::PLAYER_URL });
+            c.toast("Адрес для OBS скопирован");
+        })
+    });
+    app.on_retry_obs(|| with_context(|c| c.start_obs()));
     app.on_copy_mcp_url(|| {
         with_context(|c| {
             sys::copy_text(crate::mcp::URL);
@@ -5602,6 +5621,32 @@ impl AppContext {
         }
     }
 
+    fn start_obs(&self) {
+        if self.obs.borrow().is_some() {
+            return;
+        }
+        use crate::obs::Control;
+        let result = crate::obs::LocalServer::start(self.player.clone(), |control| {
+            slint::invoke_from_event_loop(move || {
+                with_context(|c| match control {
+                    Control::PlayPause => c.ui().global::<App>().invoke_play_pause(),
+                    Control::Wave => c.reset_wave_tuning(),
+                    Control::Command(command) => c.player.send(command),
+                })
+            })
+            .is_ok()
+        });
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        match result {
+            Ok(server) => {
+                *self.obs.borrow_mut() = Some(server);
+                app.set_obs_ready(true);
+            }
+            Err(error) => crate::config::log(format!("Не удалось запустить плашки OBS: {error}")),
+        }
+    }
+
     fn set_mcp(self: &Rc<Self>, enable: bool) {
         if enable {
             match crate::mcp::LocalServer::start(self.player.clone()) {
@@ -5764,6 +5809,24 @@ fn register_extra(app: &App) {
     app.on_list_change_cover(|| with_context(|c| c.list_change_cover()));
     app.on_list_remove_track(|i| with_context(|c| c.list_remove_track(i.max(0) as usize)));
     app.on_account_action(|id| with_context(|c| c.account_action(&id)));
+    app.on_discord_changed(|display, pause, wave_link| {
+        with_context(|c| {
+            let options = crate::discord::PresenceOptions {
+                display: display.clamp(0, 2) as u8,
+                pause: pause.clamp(0, 2) as u8,
+                wave_link,
+            };
+            let ui = c.ui();
+            let app = ui.global::<App>();
+            app.set_discord_display(options.display.into());
+            app.set_discord_pause(options.pause.into());
+            app.set_discord_link(options.wave_link);
+            c.discord.cfg.lock().unwrap().options = options;
+            let mut state = c.state.borrow_mut();
+            state.cfg.discord_options = options;
+            state.cfg.save();
+        });
+    });
     app.on_setting(|id| with_context(|c| c.setting(&id)));
     app.on_toast_open(|collection| {
         with_context(|c| {
@@ -5889,7 +5952,7 @@ fn register_extra(app: &App) {
         })
     });
     app.on_menu_playlist(|i| with_context(|c| c.menu_playlist(i.max(0) as usize)));
-    app.on_jump_queue(|i| with_context(|c| c.player.send(Cmd::Jump(i.max(0) as usize))));
+    app.on_jump_queue(|i| with_context(|c| c.player.send(Cmd::Jump { index: i.max(0) as usize, id: None })));
     app.on_remove_queue(|index, id| {
         with_context(|c| c.player.send(Cmd::RemoveQueued { index: index as usize, id: id.into() }))
     });

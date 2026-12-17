@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Wave Lite</title>
+    <link rel="stylesheet" href="/panel.css">
+    <script defer src="/panel.js"></script>
+</head>
+<body>
+    <main class="panel">
+        <section id="queue" hidden>
+            <header class="heading">
+                <h1>Очередь</h1>
+                <button data-action="next" aria-label="Пропустить текущий трек" disabled>
+                    <span class="wide-label">Пропустить текущий</span><span class="short-label">Пропустить</span>
+                </button>
+            </header>
+            <ol id="tracks" aria-label="Следующие треки"></ol>
+        </section>
+        <section id="player" hidden>
+            <header class="heading">
+                <div class="artwork" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 17V6l10-2v11M9 17a3 2 0 1 1-3-2h3m10 0a3 2 0 1 1-3-2h3"/></svg>
+                </div>
+                <div class="track">
+                    <h1 id="title">Wave Lite</h1>
+                    <p id="artist"></p>
+                </div>
+                <span id="mode" hidden>Моя волна</span>
+            </header>
+            <div class="controls">
+                <button data-action="previous" aria-label="Предыдущий трек" title="Предыдущий трек" disabled>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h2v14H5zM19 5 8 12l11 7z"/></svg><span>Назад</span>
+                </button>
+                <button id="play" class="primary" data-action="play_pause" aria-label="Слушать" title="Слушать" disabled>
+                    <svg id="play-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 12 7-12 7z"/></svg>
+                    <svg id="pause-icon" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M7 5h3v14H7zM14 5h3v14h-3z"/></svg><span>Слушать</span>
+                </button>
+                <button data-action="next" aria-label="Следующий трек" title="Следующий трек" disabled>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 5h2v14h-2zM5 5l11 7-11 7z"/></svg><span>Далее</span>
+                </button>
+                <button data-action="wave" aria-label="Включить Мою волну" title="Включить Мою волну" disabled>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12h4l3-6 4 12 3-6h6"/></svg><span>Включить волну</span>
+                </button>
+            </div>
+        </section>
+        <p id="status" role="status">Подключаемся к Wave Lite…</p>
+    </main>
+</body>
+</html>

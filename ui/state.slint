@@ -490,6 +490,11 @@ export global App {
     in property <string> mcp-url;
     callback toggle-mcp();
     callback copy-mcp-url();
+    in property <bool> obs-ready;
+    in property <string> obs-queue-url;
+    in property <string> obs-player-url;
+    callback copy-obs-url(bool);
+    callback retry-obs();
     callback lite-toggle-lrc();
     in property <bool> lite-playlists-ready;
     in-out property <length> menu-x;
@@ -681,6 +686,10 @@ export global App {
     // Статус «Слушает» в профиле Discord и что с ним сейчас.
     in property <bool> discord-on;
     in property <string> discord-status;
+    in property <int> discord-display;
+    in property <int> discord-pause;
+    in property <bool> discord-link;
+    callback discord-changed(int, int, bool);
     // Запуск вместе с Windows (сразу в трее).
     in property <bool> autostart;
     // На Linux нет трея и словарей официального клиента.

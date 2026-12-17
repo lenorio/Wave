@@ -4,6 +4,7 @@ const APP_NAME: &str = "Wave Lite";
 
 fn main() {
     println!("cargo:rustc-env=APP_NAME={APP_NAME}");
+    println!("cargo:rustc-env=APP_VERSION={}", display_version());
     slint_build::compile_with_config(
         "ui/app.slint",
         slint_build::CompilerConfiguration::new().with_style("fluent".into()),
@@ -13,6 +14,13 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         resources::embed();
     }
+}
+
+/// Cargo хранит номер исправления без ведущего нуля, в интерфейсе показываем две цифры.
+fn display_version() -> String {
+    let version = std::env::var("CARGO_PKG_VERSION").unwrap();
+    let (base, patch) = version.rsplit_once('.').unwrap();
+    format!("{base}.{patch:0>2}")
 }
 
 /// Ресурсы exe: описание (его показывают диспетчер задач и свойства файла) и значок из
@@ -50,7 +58,7 @@ mod resources {
     }
 
     fn version_info() -> String {
-        let version = std::env::var("CARGO_PKG_VERSION").unwrap();
+        let version = super::display_version();
         let exe = std::env::var("CARGO_PKG_NAME").unwrap();
         let nums: Vec<&str> = version.split(['.', '-']).take(3).collect();
         let num = format!("{},0", nums.join(","));

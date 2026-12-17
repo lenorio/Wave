@@ -144,7 +144,7 @@ fn dispatch(message: &Value, player: &Player, enabled: &AtomicBool) -> Option<Va
     if message.get("id").is_none() {
         return None;
     }
-    let server = json!({"name": "wave-lite", "version": env!("CARGO_PKG_VERSION")});
+    let server = json!({"name": "wave-lite", "version": env!("APP_VERSION")});
     let caps = json!({"tools": {}});
     let mut result = match method {
         "initialize" => {

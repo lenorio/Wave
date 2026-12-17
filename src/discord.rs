@@ -13,9 +13,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Приложение Discord, под которым все пользователи показывают статус «Слушает».
 /// Его имя видно в профиле («Слушает …»), картинка `logo` — значок в углу обложки.
-pub const APP_ID: &str = "1570815647133474856";
+pub const APP_ID: &str = "1583187563550871675";
 /// Ссылка второй кнопки статуса.
-const PROJECT_URL: &str = env!("CARGO_PKG_REPOSITORY");
+const PROJECT_URL: &str = "https://github.com/lenorio/Wave";
 /// Discord принимает не больше 5 обновлений статуса за 20 секунд.
 const RATE_MAX: usize = 5;
 const RATE_WINDOW: Duration = Duration::from_secs(20);
@@ -29,9 +29,26 @@ const LABEL_MAX: usize = 32;
 /// «Слушать в Яндекс Музыке» — 43 байта, и статус перестаёт уходить другим.
 const LISTEN_LABEL: &str = "Слушать в Музыке"; // 30 байт
 
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct PresenceOptions {
+    /// Индексы в настройках: трек, автор, приложение.
+    pub display: u8,
+    /// Пометка, скрытие статуса или сохранение трека без таймера.
+    pub pause: u8,
+    pub wave_link: bool,
+}
+
+impl Default for PresenceOptions {
+    fn default() -> Self {
+        Self { display: 0, pause: 0, wave_link: true }
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct DiscordCfg {
     pub enabled: bool,
+    pub options: PresenceOptions,
     /// Своё приложение вместо общего (для сборок-форков); пусто — `APP_ID`.
     pub app_id: String,
 }
@@ -187,21 +204,30 @@ fn fit(s: &str, max: usize, fallback: &str) -> String {
     out.trim_end().to_string()
 }
 
-fn activity(t: &Track, start: i64, end: Option<i64>, playing: bool, listening: bool, with_display_type: bool) -> Value {
+fn activity(
+    t: &Track,
+    start: i64,
+    end: Option<i64>,
+    playing: bool,
+    listening: bool,
+    with_display_type: bool,
+    options: PresenceOptions,
+) -> Value {
     let kind = if listening { 2 } else { 0 };
     let url = match &t.album_id {
         Some(a) => format!("https://music.yandex.ru/album/{a}/track/{}", t.id),
         None => format!("https://music.yandex.ru/track/{}", t.id),
     };
+    let mut buttons = vec![json!({ "label": LISTEN_LABEL, "url": url })];
+    if options.wave_link {
+        buttons.push(json!({ "label": fit("Wave", LABEL_MAX, "Wave"), "url": PROJECT_URL }));
+    }
     let mut a = json!({
         // 2 — «Слушает», 0 — «Играет»: так показываем, если клиент не принял «Слушает».
         "type": kind,
         "details": fit(&t.title, TEXT_MAX, "Без названия"),
         "state": fit(&t.artists, TEXT_MAX, "Моя волна"),
-        "buttons": [
-            { "label": LISTEN_LABEL, "url": url },
-            { "label": fit(env!("APP_NAME"), LABEL_MAX, "yamusic-rs"), "url": PROJECT_URL },
-        ],
+        "buttons": buttons,
     });
     if playing {
         // На паузе меток нет: иначе прогресс в профиле продолжал бы идти.
@@ -209,10 +235,18 @@ fn activity(t: &Track, start: i64, end: Option<i64>, playing: bool, listening: b
         if let Some(end) = end {
             a["timestamps"]["end"] = json!(end);
         }
+    } else if options.pause == 0 {
+        let field = if options.display == 1 { "state" } else { "details" };
+        let text = format!("⏸ Пауза · {}", a[field].as_str().unwrap_or_default());
+        a[field] = json!(fit(&text, TEXT_MAX, "Пауза"));
     }
     if with_display_type {
-        // В списке участников: «Слушает <название трека>», а не имя приложения.
-        a["status_display_type"] = json!(2);
+        // Discord: 0 — имя приложения, 1 — state, 2 — details.
+        a["status_display_type"] = json!(match options.display {
+            1 => 1,
+            2 => 0,
+            _ => 2,
+        });
     }
     let album = fit(&t.album_title, TEXT_MAX, env!("APP_NAME"));
     a["assets"] = json!({
@@ -244,8 +278,7 @@ impl Discord {
         let mut conn: Option<Conn> = None;
         let mut conn_app = String::new();
         let mut next_try = Instant::now();
-        // Что сейчас показано: (id трека, время старта, играет). None — ничего.
-        let mut shown: Option<(String, i64, bool)> = None;
+        let mut shown: Option<(String, i64, bool, PresenceOptions)> = None;
         let mut display_type_ok = true;
         // Клиент может не знать «Слушает» (type 2) — тогда показываем статус как «Играет».
         let mut listening_ok = true;
@@ -285,7 +318,9 @@ impl Discord {
                         conn = Some(c);
                         shown = None;
                         sends.clear(); // у нового соединения свежий лимит
-                        self.set_status("Подключено, статус отправлен");
+                        display_type_ok = true;
+                        listening_ok = true;
+                        self.set_status("Подключено к Discord");
                     }
                     Err(e) => {
                         self.set_status(e);
@@ -297,15 +332,16 @@ impl Discord {
             let Some(c) = conn.as_mut() else { continue };
 
             let s = player.state();
-            let long_pause = if s.playing {
+            let hide = if s.playing || s.loading {
                 paused_at = None;
                 false
             } else {
-                paused_at.get_or_insert_with(Instant::now).elapsed() >= PAUSE_MAX
+                let elapsed = paused_at.get_or_insert_with(Instant::now).elapsed();
+                cfg.options.pause == 1 || elapsed >= PAUSE_MAX
             };
             // Загрузка следующего трека и короткая пауза не должны гасить статус: иначе он мигает
             // и пропадает из профиля на каждой смене трека.
-            let track = if s.status == Status::Ready && !long_pause { s.track.clone() } else { None };
+            let track = if s.status == Status::Ready && !hide { s.track.clone() } else { None };
             let res = match track {
                 Some(_) if s.loading => Ok(()), // дождёмся трека, показанное оставляем как есть
                 Some(t) => {
@@ -314,7 +350,12 @@ impl Discord {
                     let end = (s.duration > 1.0).then(|| start + (s.duration * 1000.0) as i64);
                     let changed = match &shown {
                         // Новый трек, пауза/возобновление или перемотка.
-                        Some((id, st, was)) => *id != t.id || *was != playing || (playing && (st - start).abs() > 3000),
+                        Some((id, st, was, options)) => {
+                            *id != t.id
+                                || *was != playing
+                                || *options != cfg.options
+                                || (playing && (st - start).abs() > 3000)
+                        }
                         None => true,
                     };
                     // Лимит Discord исчерпан или прошлый отказ: подождём следующий круг,
@@ -322,23 +363,29 @@ impl Discord {
                     if !changed || Instant::now() < retry_at || !take_slot(&mut sends) {
                         Ok(())
                     } else {
-                        let mut r = c.set_activity(activity(&t, start, end, playing, listening_ok, display_type_ok));
+                        let payload =
+                            |listening, display| activity(&t, start, end, playing, listening, display, cfg.options);
+                        let mut r = c.set_activity(payload(listening_ok, display_type_ok));
                         if matches!(&r, Ok(Some(_))) {
                             // Старый клиент Discord не знает status_display_type — повторим без него.
                             if display_type_ok {
                                 display_type_ok = false;
-                                r = c.set_activity(activity(&t, start, end, playing, listening_ok, false));
+                                r = c.set_activity(payload(listening_ok, false));
                             }
                             // Совсем старый клиент не знает «Слушает» — покажем как «Играет».
                             if listening_ok && matches!(&r, Ok(Some(_))) {
                                 listening_ok = false;
-                                r = c.set_activity(activity(&t, start, end, playing, false, false));
+                                r = c.set_activity(payload(false, false));
                             }
                         }
                         match r {
                             Ok(None) => {
-                                shown = Some((t.id.clone(), start, playing));
-                                self.set_status("Подключено, статус отправлен");
+                                shown = Some((t.id.clone(), start, playing, cfg.options));
+                                self.set_status(if playing {
+                                    "Подключено, статус отправлен"
+                                } else {
+                                    "Подключено · Пауза"
+                                });
                                 Ok(())
                             }
                             Ok(Some(msg)) => {
@@ -357,8 +404,14 @@ impl Discord {
                     if !take_slot(&mut sends) {
                         Ok(())
                     } else {
-                        shown = None;
-                        c.set_activity(Value::Null).map(|_| ())
+                        c.set_activity(Value::Null).and_then(|error| {
+                            if let Some(message) = error {
+                                return Err(message);
+                            }
+                            shown = None;
+                            self.set_status("Подключено, статус скрыт");
+                            Ok(())
+                        })
                     }
                 }
                 None => Ok(()),
@@ -377,6 +430,37 @@ impl Discord {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wave_presence_options() {
+        let track = crate::api::parse_track(&json!({
+            "id": "42", "title": "Вечер", "artists": [{"id":"12", "name":"Автор"}]
+        }))
+        .unwrap();
+        let mut options = PresenceOptions::default();
+        for (index, kind) in [(0, 2), (1, 1), (2, 0)] {
+            options.display = index;
+            let a = activity(&track, 10, Some(50), true, true, true, options);
+            assert_eq!(a["status_display_type"], kind);
+            assert_eq!(a["timestamps"]["end"], 50);
+            assert_eq!(a["buttons"][1]["url"], "https://github.com/lenorio/Wave");
+            let paused = activity(&track, 10, Some(50), false, true, true, options);
+            assert!(paused.get("timestamps").is_none());
+            assert!(paused[if index == 1 { "state" } else { "details" }].as_str().unwrap().contains("Пауза"));
+        }
+        options.wave_link = false;
+        options.pause = 2;
+        let a = activity(&track, 10, None, false, true, false, options);
+        assert_eq!(a["buttons"].as_array().unwrap().len(), 1);
+        assert_eq!(a["details"], "Вечер");
+        assert!(a.get("status_display_type").is_none());
+    }
+
+    #[test]
+    #[ignore = "Нужен запущенный Discord"]
+    fn wave_handshake() {
+        Conn::connect(APP_ID).expect("Discord должен принять ID Wave");
+    }
 
     /// Нужен запущенный Discord: с неверным ID он должен вежливо отказать.
     #[test]

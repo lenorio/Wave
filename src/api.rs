@@ -2082,7 +2082,7 @@ impl Api {
 
     /// Подпись и название последней волны аккаунта («Моя волна под занятие», «В дороге»), если
     /// это волна по `station`. Оригинал берёт их отсюда же (`getLastVibe`); станция — первый сид.
-    pub fn wave_title(&self, station: &str) -> Option<(String, String)> {
+    pub fn wave_title(&self, station: &str) -> Option<(String, String, Vec<String>)> {
         let v = match self.get("/rotor/wave/last", &[]) {
             Ok(v) => v,
             Err(e) => {
@@ -2091,8 +2091,13 @@ impl Api {
             }
         };
         let name = str_of(&v, "name");
-        (v.pointer("/seeds/0").and_then(|s| s.as_str()) == Some(station) && !name.is_empty())
-            .then(|| (str_of(&v, "description"), name))
+        let seeds = v.get("seeds")?.as_array()?;
+        if seeds.first()?.as_str()? != station || name.is_empty() {
+            return None;
+        }
+        let settings =
+            seeds.iter().filter_map(Value::as_str).filter(|s| s.starts_with("setting")).map(str::to_owned).collect();
+        Some((str_of(&v, "description"), name, settings))
     }
 
     /// Какие настройки есть у «Моей волны»: названия, картинки и seeds приходят с сервера.

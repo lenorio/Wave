@@ -145,7 +145,10 @@ pub enum Cmd {
         after: After,
     },
     /// Перейти к треку из очереди (индекс в `upcoming`).
-    Jump(usize),
+    Jump {
+        index: usize,
+        id: Option<String>,
+    },
     /// Удалить ожидающий трек, если эта строка очереди ещё не успела измениться.
     RemoveQueued {
         index: usize,
@@ -198,6 +201,17 @@ pub struct Player {
 }
 
 impl Player {
+    #[cfg(test)]
+    pub(crate) fn with_test_state(state: Shared) -> Self {
+        Self {
+            tx: mpsc::channel().0,
+            shared: Arc::new(Mutex::new(state)),
+            likes: Default::default(),
+            dislikes: Default::default(),
+            eq: Default::default(),
+        }
+    }
+
     pub fn spawn(notify: Notify) -> Player {
         let (tx, rx) = mpsc::channel();
         let shared = Arc::new(Mutex::new(Shared { volume: 0.6, ..Default::default() }));
@@ -447,8 +461,12 @@ fn fetch_resume(api: &Api) -> Res<Option<Resume>> {
     let album =
         |id: &str| if track.album_id.as_deref() == Some(id) { track.album_title.clone() } else { String::new() };
     let entity = p.entity_id.clone();
+    let mut wave_seeds = Vec::new();
     let source = match p.entity_type.as_str() {
-        "RADIO" if entity == WAVE => Source::Wave,
+        "RADIO" if entity == WAVE => {
+            wave_seeds = api.wave_settings();
+            Source::Wave
+        }
         "RADIO" => {
             let (kind, id) = entity.split_once(':').unwrap_or((entity.as_str(), ""));
             let (header, title) = match kind {
@@ -463,7 +481,12 @@ fn fetch_resume(api: &Api) -> Res<Option<Resume>> {
             // «Моя волна под занятие «В дороге»» была просто «Моя волна». Играла последняя волна
             // аккаунта, её название знает сервер.
             let (header, title) = match title.is_empty().then(|| api.wave_title(&entity)).flatten() {
-                Some((desc, name)) => (if desc.is_empty() { header.to_string() } else { desc }, name),
+                Some((desc, name, settings)) => {
+                    if kind == "activity" {
+                        wave_seeds = settings;
+                    }
+                    (if desc.is_empty() { header.to_string() } else { desc }, name)
+                }
                 None if kind == "track" && title.is_empty() && !id.is_empty() => {
                     let name = api.tracks(&[id.to_owned()]).ok().and_then(|mut tracks| tracks.pop()).map(|t| t.title);
                     (header.to_string(), name.unwrap_or_default())
@@ -477,7 +500,6 @@ fn fetch_resume(api: &Api) -> Res<Option<Resume>> {
         "ARTIST" => Source::List { kind: ListKind::Artist, title: artist(&entity), id: entity },
         _ => Source::List { kind: ListKind::Tracks, id: String::new(), title: String::new() },
     };
-    let wave_seeds = if matches!(source, Source::Wave) { api.wave_settings() } else { Vec::new() };
     Ok(Some(Resume { source, wave_seeds, tracks, index, position: p.progress_ms as f32 / 1000.0 }))
 }
 
@@ -1532,11 +1554,11 @@ impl Engine {
                 self.set_source(source);
                 self.advance(End::Skip);
             }
-            Cmd::Jump(i) => {
-                if i >= self.queue.len() {
+            Cmd::Jump { index, id } => {
+                if !self.queue.get(index).is_some_and(|track| id.as_ref().is_none_or(|id| track.id == *id)) {
                     return;
                 }
-                let skipped: Vec<Track> = self.queue.drain(..i).collect();
+                let skipped: Vec<Track> = self.queue.drain(..index).collect();
                 self.end_current(Some("skip"), true, "other_track");
                 if let Some(cur) = self.current.take() {
                     self.history.push(cur);
@@ -2213,6 +2235,9 @@ impl Engine {
                 self.set_source(r.source);
                 self.feedback("radioStarted", None, None);
             }
+            if self.source.station().is_some_and(|s| s.starts_with("activity:")) && !r.wave_seeds.is_empty() {
+                self.tune = Some(r.wave_seeds.clone());
+            }
             self.sh().wave_seeds = r.wave_seeds;
             self.queue.push_back(track);
             self.play_from_queue();
@@ -2332,7 +2357,7 @@ mod tests {
         assert_eq!(e.queue.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["3", "9"]);
 
         e.on_batch(Batch { tracks: vec![t(9), t(4)], liked: vec![], batch_id: "b".into(), session: "s".into() }, false);
-        e.cmd(Cmd::Jump(0));
+        e.cmd(Cmd::Jump { index: 0, id: None });
         assert_eq!(e.current.as_ref().unwrap().id, "3");
         assert_eq!(e.queue.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["9", "4"]);
         e.advance(End::Finished);
